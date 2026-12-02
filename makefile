@@ -2,14 +2,36 @@
 # !!! FIXME: Make this more robust. MUCH more robust.
 # !!! FIXME: ...or at least comment the rest of these options...
 
-BINDIR := ./bin
+ifeq ($(EMSCRIPTEN),1)
+  BINDIR := ./bin-web
+else
+  BINDIR ?= ./bin
+endif
 SRCDIR := .
 
 ifeq ($(WITH_STEAMWORKS),1)
   steamworks := true
 endif
 
-ifeq ($(PANDORA),1)
+ifeq ($(EMSCRIPTEN),1)
+  # Psycho: browser build via Emscripten. Run with `emmake make EMSCRIPTEN=1`
+  # (or just `make EMSCRIPTEN=1` with emcc on PATH).
+  target := web
+  macosx := false
+  CPUARCH := wasm
+  CC := emcc
+  CXX := em++
+  LINKER := em++
+  steamworks := false
+  CFLAGS += -sUSE_SDL=2 -Wno-c++11-narrowing
+  LDFLAGS += -sUSE_SDL=2 -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 \
+             -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB \
+             -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sINVOKE_RUN=0 \
+             -sEXPORTED_RUNTIME_METHODS=FS,callMain -lidbfs.js \
+             --embed-file postal_plus.ini@/defaults/postal_plus.ini \
+             --shell-file web/shell.html
+  CLIENTEXE := $(BINDIR)/psycho.html
+else ifeq ($(PANDORA),1)
   macosx := false
   CPUARCH := arm
   CC := gcc
@@ -279,7 +301,9 @@ CFLAGS += -DLOCALE=US -DTARGET=POSTAL_2015
 
 # includes ...
 CFLAGS += -I$(SRCDIR)
-CFLAGS += -I$(SRCDIR)/SDL2/include
+ifneq ($(CPUARCH),wasm)
+  CFLAGS += -I$(SRCDIR)/SDL2/include
+endif
 CFLAGS += -I$(SRCDIR)/RSPiX
 CFLAGS += -I$(SRCDIR)/RSPiX/Inc
 CFLAGS += -I$(SRCDIR)/RSPiX/Src
@@ -309,6 +333,8 @@ ifeq ($(strip $(macosx)),true)
 else
   ifeq ($(CPUARCH),arm)
     LIBS += -lSDL2
+  else ifeq ($(CPUARCH),wasm)
+    # SDL2 comes from Emscripten's port (-sUSE_SDL=2).
   else
 	ifeq ($(CPUARCH),x86_64)
 	  LIBS += -lSDL2
