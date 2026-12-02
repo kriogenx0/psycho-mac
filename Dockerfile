@@ -3,6 +3,8 @@
 
 FROM emscripten/emsdk:7.0.1 AS build
 WORKDIR /src
+# Fetch and build Emscripten's SDL2 port once, before the parallel make.
+RUN embuilder build sdl2
 COPY . .
 RUN make EMSCRIPTEN=1 -j"$(nproc)" \
  && mkdir -p /out \
