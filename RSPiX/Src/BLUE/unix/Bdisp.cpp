@@ -29,6 +29,10 @@
 
 #include "SDL.h"
 #include "Blue.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+extern void rspWebNoteYield(void);
+#endif
 #include "ORANGE/CDT/slist.h"
 
 #include <ctype.h>
@@ -679,7 +683,16 @@ extern int16_t rspSetVideoMode(	// Returns 0 if successfull, non-zero otherwise
         mouse_grabbed = !rspCommandLine("nomousegrab");
 
         Uint32 flags = 0;
+#ifdef __EMSCRIPTEN__
+        // Psycho: in the browser we render into a fixed 640x480 canvas that the
+        // page scales with CSS. Fullscreen and mouse grab are requested by the page.
+        RequestedWidth = FramebufferWidth;
+        RequestedHeight = FramebufferHeight;
+        mouse_grabbed = false;
+        if (0)
+#else
         if (!rspCommandLine("windowed"))
+#endif
         {
             if ((!RequestedWidth) || (!RequestedHeight))
                 flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
@@ -841,6 +854,18 @@ extern void rspPresentFrame(void)
     SDL_RenderPresent(sdlRenderer);  // off to the screen with you.
 
     static Uint32 lastframeticks = 0;
+#ifdef __EMSCRIPTEN__
+    // Psycho: hand control back to the browser once per frame (ASYNCIFY),
+    // sleeping off whatever is left of a ~60fps frame budget.
+    {
+        const Uint32 t = SDL_GetTicks();
+        const Uint32 spent = (lastframeticks && lastframeticks <= t) ? (t - lastframeticks) : 16;
+        emscripten_sleep(spent < 16 ? (16 - spent) : 0);
+        rspWebNoteYield();
+        lastframeticks = SDL_GetTicks();
+        return;
+    }
+#endif
     const Uint32 now = SDL_GetTicks();
 
     if ((lastframeticks) && (lastframeticks <= now))

@@ -30,6 +30,24 @@
 
 #include "Blue.h"
 #include "SDL.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+// Psycho: the engine has a few busy-wait loops (fades, waiting for a sample to
+// finish) that poll rspGetMilliseconds() without presenting a frame. In the
+// browser those would freeze the tab, so yield if we haven't for a while.
+static Uint32 s_lastWebYield = 0;
+extern void rspWebNoteYield(void) { s_lastWebYield = SDL_GetTicks(); }
+static void rspWebYieldIfStale(void)
+	{
+	const Uint32 now = SDL_GetTicks();
+	if (now - s_lastWebYield >= 30)
+		{
+		emscripten_sleep(0);
+		s_lastWebYield = SDL_GetTicks();
+		}
+	}
+#endif
 
 static Uint32 MicrosecondsBase = 0;
 
@@ -56,6 +74,9 @@ extern void Time_Init(void)
 //////////////////////////////////////////////////////////////////////////////
 extern int32_t rspGetMilliseconds(void)
 	{
+#ifdef __EMSCRIPTEN__
+        rspWebYieldIfStale();
+#endif
         return (int32_t) (SDL_GetTicks());
 	}
 
