@@ -29,6 +29,7 @@
   var THREE = null, loading = false, failed = false;
   var renderer = null, scene = null, camera = null, sun = null, hemi = null, canvas = null;
   var terrain = null, levelSerial = -1, levelHood = 0;
+  var curSky = 0;
   var geoCache = new Map(), meshPool = [], deadMeshes = [], deadSerial = -1;
   var refPal = null, refSum = 0, palGen = 0;
   var hdManifest = null;
@@ -381,7 +382,17 @@
     var n = L.name, lo = n.toLowerCase();
     var names = [n, lo, 'hoods/' + lo + '/' + lo, 'res/hoods/' + lo].map(function (b) { return b + '.3d.json'; });
     for (var i = 0; i < names.length; i++) {
-      try { return JSON.parse(FS.readFile(names[i], { encoding: 'utf8' })); } catch (e) {}
+      var plan;
+      try { plan = JSON.parse(FS.readFile(names[i], { encoding: 'utf8' })); } catch (e) { continue; }
+      // The background without the things the plan builds as shapes.
+      var g = plan.ground;
+      if (g) {
+        try {
+          var px = FS.readFile(names[i].replace(/\.json$/, '.ground'));
+          if (px.length === g.w * g.h && g.w === L.bgW && g.h === L.bgH) g.pixels = px;
+        } catch (e) {}
+      }
+      return plan;
     }
     return null;
   }
@@ -396,6 +407,14 @@
         for (var i = Math.max(0, Math.floor((x - rx) / st)); i <= Math.min(L.gw - 1, Math.floor((x + rx) / st)); i++) {
           var cx = (i + 0.5) * st - x, cy = (j + 0.5) * st - y;
           if (cx * cx / (rx * rx) + cy * cy / (ry * ry) <= 1) L.cells[j * L.gw + i] &= 0xff00;
+        }
+    });
+    (plan.lights || []).forEach(function (l) {
+      var x = l.pos[0], y = l.pos[1], rr = 3 + st;
+      for (var j = Math.max(0, Math.floor((y - rr) / st)); j <= Math.min(L.gh - 1, Math.floor((y + rr) / st)); j++)
+        for (var i = Math.max(0, Math.floor((x - rr) / st)); i <= Math.min(L.gw - 1, Math.floor((x + rr) / st)); i++) {
+          var cx = (i + 0.5) * st - x, cy = (j + 0.5) * st - y;
+          if (cx * cx + cy * cy <= rr * rr) L.cells[j * L.gw + i] &= 0xff00;
         }
     });
   }
@@ -422,12 +441,24 @@
       group.add(m);
     }
 
-    (plan.trees || []).forEach(function (t) {
+    // With a ground picture the trees and lamps are gone from the art, so
+    // they get their own colours.
+    var own = !!(plan.ground && plan.ground.pixels);
+    var leafMat = new THREE.MeshLambertMaterial({ color: 0x3f6f2a, flatShading: true });
+    var barkMat = new THREE.MeshLambertMaterial({ color: 0x5a3b22 });
+    var postMat = new THREE.MeshLambertMaterial({ color: 0x55585c });
+    var lampMat = new THREE.MeshBasicMaterial({ color: 0xfff2b0 });
+    function addAs(g, m) {
+      var me = new THREE.Mesh(g, m);
+      me.castShadow = true; me.receiveShadow = true;
+      group.add(me);
+    }
+    (plan.trees || []).forEach(function (t, n) {
       var x = t.pos[0], z = t.pos[1] / s, r = t.r || 26, trunk = t.trunk || 22;
       var tY = pxToY(L, trunk) || trunk;
       var tg = new THREE.CylinderGeometry(2.5, 3.5, tY + 6, 7);
       tg.translate(x, (tY + 6) / 2, z);
-      add(paint(tg));
+      if (own) addAs(tg, barkMat); else add(paint(tg));
       // The crown: the same four blobs the art paints, as lumpy spheres.
       var cY = pxToY(L, trunk + 0.7 * r) || (trunk + 0.7 * r);
       [[0, 0, 1.0], [-0.45, 0.25, 0.65], [0.45, 0.2, 0.7], [0.1, -0.4, 0.6]].forEach(function (b) {
@@ -441,8 +472,27 @@
         // Screen offsets in the art: up the screen is partly height, partly north.
         g.translate(x + b[0] * r, cY - b[1] * r * 0.5, z + b[1] * r * 0.5 / s);
         g.computeVertexNormals();
-        add(paint(g));
+        if (own) {
+          // A little shade per blob and per tree, so crowns aren't one flat green.
+          var col = new THREE.Color(0x3f6f2a).offsetHSL(((n * 7) % 5 - 2) * 0.01, 0, (b[2] - 0.8) * 0.12);
+          addAs(g, new THREE.MeshLambertMaterial({ color: col, flatShading: true }));
+        } else add(paint(g));
       });
+    });
+
+    (plan.lights || []).forEach(function (l) {
+      if (!own) return;
+      var x = l.pos[0], z = l.pos[1] / s, hY = pxToY(L, 64) || 64;
+      var pg = new THREE.CylinderGeometry(1.6, 2.2, hY, 6);
+      pg.translate(x, hY / 2, z);
+      addAs(pg, postMat);
+      var hg = new THREE.BoxGeometry(14, 4, 8);
+      hg.translate(x, hY + 1, z);
+      addAs(hg, postMat);
+      var bg = new THREE.BoxGeometry(10, 1.5, 6);
+      bg.translate(x, hY - 1.5, z);
+      var bulb = new THREE.Mesh(bg, lampMat);
+      group.add(bulb);
     });
 
     (plan.buildings || []).forEach(function (b) {
@@ -480,8 +530,10 @@
   function engineTexture(L) {
     if (!L.bg || !refPal) return null;
     var data = new Uint8Array(L.bgW * L.bgH * 4), src = HEAPU8;
+    var gp = L.plan && L.plan.ground && L.plan.ground.pixels;
+    if (gp) src = gp;
     for (var y = 0; y < L.bgH; y++) {
-      var row = L.bg + y * L.bgPitch, o = y * L.bgW * 4;
+      var row = gp ? y * L.bgW : L.bg + y * L.bgPitch, o = y * L.bgW * 4;
       for (var x = 0; x < L.bgW; x++, o += 4) {
         var i = src[row + x] * 4;
         data[o] = refPal[i + 2]; data[o + 1] = refPal[i + 1]; data[o + 2] = refPal[i]; data[o + 3] = 255;
@@ -518,6 +570,7 @@
     }
     var mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     var plan = readScenePlan(L);
+    L.plan = plan;
     if (plan) flattenForPlan(L, plan);
     terrain = new THREE.Mesh(buildTerrainGeometry(L), mat);
     if (plan) terrain.add(buildPlanShapes(L, plan, mat));
@@ -525,7 +578,7 @@
     terrain.castShadow = true;
     scene.add(terrain);
     terrain.fromEngine = true;
-    var useHD = Module.psychoArt !== 'original' && hdManifest && hdManifest.levels && hdManifest.levels[L.hood];
+    var useHD = !(plan && plan.ground && plan.ground.pixels) && Module.psychoArt !== 'original' && hdManifest && hdManifest.levels && hdManifest.levels[L.hood];
     if (useHD) {
       var url = 'data/hd/' + L.hood + '.webp' + (hdManifest.version ? '?v=' + hdManifest.version : '');
       var mine = terrain;
@@ -679,6 +732,16 @@
   // ---- Camera -----------------------------------------------------------
   function updateCamera(fr, dude) {
     var L = level, v = fr.view;
+    // Chase and first person look out past the level: give them a sky.
+    // Classic keeps the original's black beyond the edges.
+    var sky = Module.psycho3DCam === 'classic' || !dude ? 0x000000 : 0x8fb3d6;
+    if (sky !== curSky) {
+      curSky = sky;
+      renderer.setClearColor(sky, 1);
+      scene.fog.color.setHex(sky);
+      scene.fog.near = sky ? 700 : 900;
+      scene.fog.far = sky ? 1900 : 2200;
+    }
     // Look at the player, or the middle of the engine's own view.
     var tx, ty, tz, rot = 0;
     if (dude) { tx = dude.x; ty = dude.y; tz = dude.z; rot = dude.rot; }

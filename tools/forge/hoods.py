@@ -431,8 +431,22 @@ def build_hood(out, plan):
         paint_road(c, r)
     for s in plan.get("sidewalks", []):
         paint_sidewalk(c, s)
+    # Pixels of things the 3D view builds as real shapes (trees, lamp
+    # posts): its ground picture leaves them out, so they aren't painted
+    # flat on the ground under the shapes as well.
+    standing = np.zeros((H, W), dtype=bool)
+
+    def track(fn, item, stands):
+        before = c.layer.copy()
+        fn(c, item)
+        changed = c.layer != before
+        if stands:
+            standing[changed] = True
+        else:
+            standing[changed] = False
+
     for l in plan.get("lights", []):
-        paint_puddle_light(c, l)
+        track(paint_puddle_light, l, True)
     paint_border(c)
     # Draw back to front so nearer things overlap farther ones.
     items = []
@@ -447,7 +461,7 @@ def build_hood(out, plan):
     for car in plan.get("cars", []):
         items.append((car["pos"][1], paint_car, car))
     for _, fn, item in sorted(items, key=lambda i: i[0]):
-        fn(c, item)
+        track(fn, item, fn is paint_tree)
 
     # The background shows the occluders too; the layer redraws them over
     # characters who walk behind.
@@ -467,6 +481,11 @@ def build_hood(out, plan):
     forge("grid", out.path(base + ".mp2"), raw, W, H, 16)
 
     write_scene_3d(out.path(base + ".3d.json"), plan)
+    ground = bg.copy()
+    ground[standing] = c.bg[standing]
+    ground[ground == 0] = 1
+    with open(out.path(base + ".3d.ground"), "wb") as f:
+        f.write(ground.astype(np.uint8).tobytes())
 
     write_xray_mask(out.path(base + ".xraymask.bmp"))
     forge("malpha", out.path(base + ".transparency.multialpha"), out.path(base + ".bmp"))
@@ -496,6 +515,9 @@ def write_scene_3d(path, plan):
         "fences": [{"rect": f["rect"], "height": f.get("height", 20)} for f in plan.get("fences", [])],
         "cars": [{"pos": c["pos"], "size": c.get("size", (70, 34)), "height": 20} for c in plan.get("cars", [])],
         "lights": [{"pos": l["pos"]} for l in plan.get("lights", [])],
+        # <hood>.3d.ground: the background (W x H palette indices, rows top
+        # down) without the trees and lamp posts the 3D view builds itself.
+        "ground": {"w": plan["size"][0], "h": plan["size"][1]},
     }
     with open(path, "w") as f:
         json.dump(scene, f, separators=(",", ":"))

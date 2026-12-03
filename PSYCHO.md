@@ -180,7 +180,10 @@ engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
   `<hood>.3d.json` (buildings, trees, hedges, fences, cars, lamps) next to
   the level art. When it is there, the 3D view gives trees a trunk and a
   round crown and houses a pitched roof (flat-roofed shops stay flat),
-  textured from the same art. Levels without a plan use the height map only,
+  textured from the same art. Lamp posts are built in 3D too, and the forge
+  also writes `<hood>.3d.ground`, the art without the trees and lamps, so
+  they aren't painted flat on the ground under the 3D shapes. Chase and
+  first person get a sky. Levels without a plan use the height map only,
   so any level still works.
 - three.js (`web/three.module.min.js`, r170, MIT) draws it into `#canvas3d`,
   placed over the part of the screen where the level is shown, so the HUD
