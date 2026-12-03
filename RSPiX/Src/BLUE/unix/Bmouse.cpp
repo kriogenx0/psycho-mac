@@ -95,6 +95,20 @@ extern void rspGetMouse(
 
     int x, y;
     const Uint32 buttons = SDL_GetMouseState(&x, &y);
+#ifdef __EMSCRIPTEN__
+    // Psycho: the canvas backing store can be a multiple of the game
+    // resolution (see Bdisp.cpp), so report game pixels, like mouse events do.
+    {
+        SDL_Renderer *r = sdlWindow ? SDL_GetRenderer(sdlWindow) : NULL;
+        if (r)
+        {
+            float lx, ly;
+            SDL_RenderWindowToLogical(r, x, y, &lx, &ly);
+            x = (int)lx;
+            y = (int)ly;
+        }
+    }
+#endif
     SET(psX, x);
     SET(psY, y);
     // TRACE("x = %d, y = %d\n");
@@ -256,6 +270,18 @@ extern void rspSetMouse(
 	{
         if (!mouse_grabbed)
             return;  // drop mouse events if input isn't grabbed.
+#ifdef __EMSCRIPTEN__
+        {
+            SDL_Renderer *r = sdlWindow ? SDL_GetRenderer(sdlWindow) : NULL;
+            if (r)
+            {
+                int wx, wy;
+                SDL_RenderLogicalToWindow(r, (float)sX, (float)sY, &wx, &wy);
+                SDL_WarpMouseInWindow(sdlWindow, wx, wy);
+                return;
+            }
+        }
+#endif
         SDL_WarpMouseInWindow(sdlWindow, sX, sY);
 	}
 
