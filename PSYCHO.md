@@ -123,6 +123,13 @@ bar and cutscene text stay sharp at any window size. It needs no extra data.
     same game width, and only if the SDL window objects sit at the same
     addresses (`psycho_snapshot_key()`); otherwise the page says why.
   - Opening either panel pauses the game by holding the engine's wake-up.
+  - Autosave: the `auto` slot is written every 15 s of play, when the tab is
+    hidden, and before a Ctrl/Cmd+R reload (a best-effort uncompressed save also
+    runs on `pagehide`). On page load a compatible autosave starts the game and
+    is restored once SDL's window and audio exist, so a refresh resumes play.
+    Each autosave copies memory synchronously (about 60 ms for 128 MB).
+  - Start-up must allocate identically every session (the SDL window pointer
+    is checked), so `rspWebYieldIfStale()` doesn't yield before the first frame.
 
 ## Status
 

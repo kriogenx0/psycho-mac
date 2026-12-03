@@ -178,6 +178,10 @@
   Module.psychoTextGlyph = function (id, ptr, w, h, master) {
     pendingGlyphs.push({ id: id, px: HEAPU8.slice(ptr, ptr + w * h), mw: w, mh: h, master: master });
   };
+  // Called after a snapshot restore: glyph ids now refer to the restored game.
+  Module.psychoTextReset = function () {
+    glyphs = {}; byMaster = {}; pendingGlyphs = []; shelf = { x: 0, y: 0, h: 0 };
+  };
   Module.psychoTextFrame = function (recPtr, n, maskPtr) {
     text.n = n; text.maskPtr = maskPtr;
     text.recs = n ? HEAP32.slice(recPtr >> 2, (recPtr >> 2) + n * 10) : null;

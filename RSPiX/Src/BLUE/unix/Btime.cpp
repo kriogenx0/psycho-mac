@@ -45,9 +45,15 @@ static inline Uint32 WebTicks(void) { return (Uint32)((Sint64)SDL_GetTicks64() +
 // finish) that poll rspGetMilliseconds() without presenting a frame. In the
 // browser those would freeze the tab, so yield if we haven't for a while.
 static Uint32 s_lastWebYield = 0;
-extern void rspWebNoteYield(void) { s_lastWebYield = SDL_GetTicks(); }
+static bool s_webFramesStarted = false;
+extern void rspWebNoteYield(void) { s_lastWebYield = SDL_GetTicks(); s_webFramesStarted = true; }
 static void rspWebYieldIfStale(void)
 	{
+	// Not before the first frame: start-up (window, audio) must allocate the
+	// same way every time, because save snapshots rely on the SDL window
+	// sitting at the same address, and each yield allocates memory.
+	if (!s_webFramesStarted)
+		return;
 	const Uint32 now = SDL_GetTicks();
 	if (now - s_lastWebYield >= 30)
 		{
@@ -64,6 +70,7 @@ extern "C" void SDL_TicksInit(void);
 extern "C" void SDL_TicksQuit(void);
 extern void rspWebReopenAudio(void);
 extern void rspWebResetDisplayState(void);
+extern void rspWebTextReset(void);
 
 // Current game time in ms, for the page's snapshot code. Never yields.
 extern "C" EMSCRIPTEN_KEEPALIVE double psycho_game_ms(void)
@@ -87,6 +94,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void psycho_after_restore(double dGameMs)
 
 	// Re-apply this page's canvas size and scaling on the next frame.
 	rspWebResetDisplayState();
+
+	// HD text glyphs are cached by the page per session.
+	rspWebTextReset();
 
 	// Keys held when the snapshot was taken were released in another session.
 	SDL_ResetKeyboard();

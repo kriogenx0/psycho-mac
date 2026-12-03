@@ -334,4 +334,12 @@ extern void rspWebTextFrame(const uint8_t* pFrame, int W, int H)
 	EM_ASM({ Module.psychoTextFrame($0, $1, $2); }, gOut.data(), (int)(gOut.size() / 10), gMaskOut.data());
 }
 
+// After a snapshot restore (web/psycho-extras.js) the page's glyph atlas
+// belongs to another session; send every glyph again as it is next drawn.
+extern void rspWebTextReset(void)
+{
+	std::fill(gExported.begin(), gExported.end(), false);
+	EM_ASM({ if (Module.psychoTextReset) Module.psychoTextReset(); });
+}
+
 #endif // __EMSCRIPTEN__

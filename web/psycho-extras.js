@@ -129,7 +129,9 @@
     if (meta.keys[4] !== k[4] || meta.keys[5] !== k[5])
       return 'This save was made with the game ' + meta.keys[4] + ' pixels wide, and it is ' + k[4] +
         ' now. Change the screen shape back and restart the game to load it.';
-    for (var i = 0; i < 4; i++) if (meta.keys[i] !== k[i])
+    // The SDL window, renderer and texture: the browser's event handlers hold
+    // pointers to the window's data, so these must sit at the same addresses.
+    for (var i = 0; i < 3; i++) if (meta.keys[i] !== k[i])
       return 'This save doesn\'t match how the game started this time (settings may have changed). Reload the page and try again.';
     return null;
   }
@@ -141,9 +143,12 @@
     // about to be overwritten. Silence it; psycho_after_restore() reopens the
     // device (SDL only disconnects the node, which can still fire queued events).
     var sdl2 = Module['SDL2'];
-    if (sdl2 && sdl2.audio && sdl2.audio.scriptProcessorNode) {
-      sdl2.audio.scriptProcessorNode.onaudioprocess = null;
-      try { sdl2.audio.scriptProcessorNode.disconnect(); } catch (e) {}
+    if (sdl2 && sdl2.audio) {
+      if (sdl2.audio.silenceTimer !== undefined) { clearInterval(sdl2.audio.silenceTimer); sdl2.audio.silenceTimer = undefined; }
+      if (sdl2.audio.scriptProcessorNode) {
+        sdl2.audio.scriptProcessorNode.onaudioprocess = null;
+        try { sdl2.audio.scriptProcessorNode.disconnect(); } catch (e) {}
+      }
     }
     var have = wasmMemory.buffer.byteLength;
     if (mem.length > have) { wasmMemory.grow(Math.ceil((mem.length - have) / 65536)); updateMemoryViews(); }
@@ -192,12 +197,13 @@
       .then(function (b) { return new Uint8Array(b); });
   }
   var busy = false;
-  function saveTo(slot) {
-    if (busy) return Promise.resolve();
+  function saveTo(slot, opts) {
+    opts = opts || {};
+    if (busy) return Promise.resolve(false);
     var snap;
-    try { snap = capture(); } catch (e) { toast(e.message, true); return Promise.resolve(); }
+    try { snap = capture(); } catch (e) { if (!opts.quiet) toast(e.message, true); return Promise.resolve(false); }
     busy = true;
-    toast('Saving…');
+    if (!opts.quiet) toast('Saving…');
     return buildIdPromise.then(function () {
       snap.meta.build = buildId;
       return gzip(snap.mem);
@@ -207,34 +213,106 @@
         return st.put({ slot: slot, when: snap.meta.when, thumb: snap.thumb, size: blob.size, meta: snap.meta, data: blob });
       });
     }).then(function () {
-      toast(slot === 'quick' ? 'Quick saved. ' + LOAD_KEY + ' loads it.' : 'Saved to ' + slotName(slot) + '.');
+      if (!opts.quiet) toast(slot === 'quick' ? 'Quick saved. ' + LOAD_KEY + ' loads it.' : 'Saved to ' + slotName(slot) + '.');
       refreshSaves();
+      return true;
     }, function (e) {
-      toast('Could not save: ' + (e && e.message || e) + '. The browser may be out of storage space.', true);
-    }).then(function () { busy = false; });
+      if (!opts.quiet) toast('Could not save: ' + (e && e.message || e) + '. The browser may be out of storage space.', true);
+      return false;
+    }).then(function (ok) { busy = false; return ok; });
   }
-  function loadFrom(slot) {
-    if (busy) return Promise.resolve();
-    if (!running) { toast('Start the game first, then load.', true); return Promise.resolve(); }
+  function loadFrom(slot, opts) {
+    opts = opts || {};
+    if (busy) return Promise.resolve(false);
+    if (!running) { toast('Start the game first, then load.', true); return Promise.resolve(false); }
     busy = true;
-    toast('Loading…');
+    if (!opts.quiet) toast('Loading…');
     return Promise.all([buildIdPromise, tx('readonly', function (st) { return st.get(slot); })]).then(function (r) {
       var rec = r[1];
       if (!rec) throw new Error(slot === 'quick' ? 'No quick save yet. ' + SAVE_KEY + ' makes one.' : 'That slot is empty.');
       var problem = checkCompatible(rec.meta);
       if (problem) throw new Error(problem);
-      return gunzip(rec.data).then(function (mem) {
+      return (rec.raw ? rec.data.arrayBuffer().then(function (b) { return new Uint8Array(b); }) : gunzip(rec.data)).then(function (mem) {
         restore(rec.meta, mem);
         closeModal();
-        toast('Loaded ' + slotName(slot) + '.');
+        toast(opts.done || 'Loaded ' + slotName(slot) + '.');
         focusGame();
+        return true;
       });
-    }).catch(function (e) { toast(e && e.message || String(e), true); }).then(function () { busy = false; });
+    }).catch(function (e) { toast((opts.failPrefix || '') + (e && e.message || String(e)), true); return false; })
+      .then(function (ok) { busy = false; return ok; });
   }
   function deleteSlot(slot) {
     return tx('readwrite', function (st) { return st.delete(slot); }).then(refreshSaves);
   }
-  function slotName(slot) { return slot === 'quick' ? 'the quick save' : 'slot ' + slot; }
+  function slotName(slot) { return slot === 'quick' ? 'the quick save' : slot === AUTO ? 'the autosave' : 'slot ' + slot; }
+
+  // ---- Autosave and resume -------------------------------------------------
+  // The game is saved to the 'auto' slot every AUTO_EVERY ms of play, when the
+  // tab is hidden, and (uncompressed, since there is no time to compress) as
+  // the page unloads. Opening the page again resumes it, so a refresh lands
+  // back where you were.
+  var AUTO = 'auto', AUTO_EVERY = 15000;
+  var autoReady = false, lastAuto = 0, reloading = false;
+  function autoSave() {
+    if (!autoReady || !running || busy || paused || !betweenFrames()) return;
+    lastAuto = Date.now();
+    saveTo(AUTO, { quiet: true });
+  }
+  setInterval(function () {
+    if (!document.hidden && Date.now() - lastAuto >= AUTO_EVERY) autoSave();
+  }, 5000);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) autoSave(); });
+  window.addEventListener('pagehide', function () {
+    if (!autoReady || !running || !betweenFrames() || !buildId || !dbp) return;
+    try {
+      var snap = capture();
+      snap.meta.build = buildId;
+      var blob = new Blob([snap.mem]);
+      snap.mem = null;
+      dbp.then(function (d) {
+        d.transaction('slots', 'readwrite').objectStore('slots').put({ slot: AUTO, when: snap.meta.when, thumb: snap.thumb,
+          size: blob.size, meta: snap.meta, data: blob, raw: true });
+      });
+    } catch (e) {}
+  });
+
+  // On page load: if there is a compatible autosave, start the game by itself
+  // and restore it as soon as the engine has set up its window and audio.
+  function resumeOnLoad() {
+    Promise.all([buildIdPromise, tx('readonly', function (st) { return st.get(AUTO); }).catch(function () { return null; })]).then(function (r) {
+      var rec = r[1];
+      if (!rec || !rec.meta || rec.meta.build !== buildId) { autoReady = true; return; }
+      var tries = 0;
+      (function waitReady() {
+        var play = $('play'), ready = $('ready');
+        if (!play || !ready || ready.style.display === 'none' || $('loader').style.display === 'none') {
+          if (running) { autoReady = true; return; }   // Started by hand meanwhile.
+          if (++tries < 600) setTimeout(waitReady, 100); else autoReady = true;
+          return;
+        }
+        var st = $('status'); if (st) st.textContent = 'Resuming where you left off…';
+        cover(true);
+        play.click();
+        var t0 = Date.now();
+        (function waitEngine() {
+          var sdl2 = Module['SDL2'];
+          var up = betweenFrames() && sdl2 && sdl2.audio && snapshotKeys()[3] && Date.now() - t0 > 1000;
+          if (!up) { if (Date.now() - t0 < 30000) setTimeout(waitEngine, 50); else { cover(false); autoReady = true; } return; }
+          loadFrom(AUTO, { quiet: true, done: 'Resumed where you left off.', failPrefix: 'Couldn\'t resume: ' }).then(function () {
+            cover(false); autoReady = true; lastAuto = Date.now();
+          });
+        })();
+      })();
+    });
+  }
+  function cover(on) {
+    var c = $('psx-cover');
+    if (on && !c) {
+      c = el('div', { id: 'psx-cover', text: 'Resuming where you left off…' });
+      ($('stage') || document.body).appendChild(c);
+    } else if (!on && c) c.remove();
+  }
 
   // ---- Styles and shared UI ----------------------------------------------
   document.head.appendChild(el('style', { text: [
@@ -271,7 +349,9 @@
     ' font-weight:500!important;padding:4px 8px!important;text-align:left;color:#e8e6e3}',
     'table.psx-binds button.bind.none{color:#5d5a55}',
     'table.psx-binds button.bind.listen{border-color:#c8102e!important;color:#fff;background:#2a0a10!important}',
-    '#psx-status{min-height:1.4em;color:#9a968f;font-size:13px;margin-top:8px}'
+    '#psx-status{min-height:1.4em;color:#9a968f;font-size:13px;margin-top:8px}',
+    '#psx-cover{position:absolute;inset:0;background:#000;color:#9a968f;display:flex;align-items:center;justify-content:center;',
+    ' font:15px/1.5 system-ui,sans-serif;z-index:15}'
   ].join('\n') }));
 
   var toastTimer = null;
@@ -302,7 +382,7 @@
   }
 
   // ---- Saves panel --------------------------------------------------------
-  var SLOTS = ['quick', 1, 2, 3, 4, 5, 6];
+  var SLOTS = ['auto', 'quick', 1, 2, 3, 4, 5, 6];
   var savesBox = null;
   function fmtWhen(t) {
     var d = new Date(t);
@@ -333,11 +413,11 @@
         list.appendChild(el('div', { class: 'psx-slot' }, [
           el('div', { class: 'th', style: s && s.thumb ? 'background-image:url(' + s.thumb + ')' : '' }),
           el('div', { class: 'info' }, [
-            el('div', { class: 'name', text: slot === 'quick' ? 'Quick save (' + SAVE_KEY + ' / ' + LOAD_KEY + ')' : 'Slot ' + slot }),
+            el('div', { class: 'name', text: slot === 'auto' ? 'Autosave (every 15 seconds and when you leave)' : slot === 'quick' ? 'Quick save (' + SAVE_KEY + ' / ' + LOAD_KEY + ')' : 'Slot ' + slot }),
             el('div', { class: 'when', text: s ? fmtWhen(s.when) + ' · ' + Math.round(s.size / 1048576) + ' MB' + (problem ? ' · can\'t load in this version' : '') : 'Empty' })
           ]),
           el('div', { class: 'act' }, [
-            slot === 'quick' ? null : el('button', { class: 'ghost', text: 'Save here', onclick: function () { saveTo(slot); } }),
+            slot === 'quick' || slot === 'auto' ? null : el('button', { class: 'ghost', text: 'Save here', onclick: function () { saveTo(slot); } }),
             s ? el('button', { text: 'Load', onclick: function () { loadFrom(slot); } }) : null,
             s ? el('button', { class: 'ghost', text: 'Delete', onclick: function () { deleteSlot(slot); } }) : null
           ])
@@ -601,6 +681,17 @@
       if (ev.code === 'Escape') ev.preventDefault();
       return;
     }
+    // Ctrl/Cmd+R: save first, then reload, so the refresh resumes right here.
+    if (running && ev.code === 'KeyR' && (ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      if (ev.type !== 'keydown' || ev.repeat || reloading) return;
+      reloading = true;
+      toast('Saving your place…');
+      var go = function () { location.reload(); };
+      var waitIdle = function () { if (busy) setTimeout(waitIdle, 100); else { autoReady = true; saveTo(AUTO, { quiet: true }).then(go, go); } };
+      waitIdle();
+      return;
+    }
     if (!running || (ev.code !== SAVE_KEY && ev.code !== LOAD_KEY)) return;
     ev.preventDefault(); ev.stopImmediatePropagation();
     if (ev.type !== 'keydown' || ev.repeat) return;
@@ -628,6 +719,7 @@
     play.parentNode.insertBefore(b, play.nextSibling);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addStartButton); else addStartButton();
+  resumeOnLoad();
 
   Module.psycho = { saveTo: saveTo, loadFrom: loadFrom, openSaves: openSaves, openControls: openControls, setPaused: setPaused };
 })();
