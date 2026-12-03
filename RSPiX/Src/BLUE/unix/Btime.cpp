@@ -32,6 +32,14 @@
 #include "SDL.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <string.h>
+
+// Psycho: game time is SDL's tick count plus an offset. Restoring a saved
+// snapshot (web/psycho-extras.js) restarts SDL's clock and sets the offset so
+// the game's clock carries on from the moment it was saved.
+static Sint64 s_webTimeOffset = 0;
+static inline Uint32 WebTicks(void) { return (Uint32)((Sint64)SDL_GetTicks64() + s_webTimeOffset); }
+#define SDL_GetTicks WebTicks
 
 // Psycho: the engine has a few busy-wait loops (fades, waiting for a sample to
 // finish) that poll rspGetMilliseconds() without presenting a frame. In the
@@ -50,6 +58,40 @@ static void rspWebYieldIfStale(void)
 #endif
 
 static Uint32 MicrosecondsBase = 0;
+
+#ifdef __EMSCRIPTEN__
+extern "C" void SDL_TicksInit(void);
+extern "C" void SDL_TicksQuit(void);
+extern void rspWebReopenAudio(void);
+
+// Current game time in ms, for the page's snapshot code. Never yields.
+extern "C" EMSCRIPTEN_KEEPALIVE double psycho_game_ms(void)
+	{
+	return (double)WebTicks();
+	}
+
+// Called by the page right after it restored a snapshot of memory, while the
+// game is paused between frames. Brings the parts of the runtime that live
+// outside wasm memory back in line with the restored state.
+extern "C" EMSCRIPTEN_KEEPALIVE void psycho_after_restore(double dGameMs)
+	{
+	// SDL's clock base came from the saving session; restart it.
+	SDL_TicksQuit();
+	SDL_TicksInit();
+	s_webTimeOffset = (Sint64)dGameMs - (Sint64)SDL_GetTicks64();
+	s_lastWebYield = WebTicks();
+
+	// The browser's audio node still points at this session's device.
+	rspWebReopenAudio();
+
+	// Keys held when the snapshot was taken were released in another session.
+	SDL_ResetKeyboard();
+	SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+	memset(rspGetKeyStatusArray(), 0, 128);
+	rspClearKeyEvents();
+	rspClearMouseEvents();
+	}
+#endif
 
 //////////////////////////////////////////////////////////////////////////////
 // Functions.

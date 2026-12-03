@@ -190,6 +190,7 @@
 #include "input.h"
 #ifdef __EMSCRIPTEN__
 #include "SDL.h"
+#include <emscripten/html5.h>
 #endif
 #include "CompileOptions.h"
 
@@ -708,6 +709,31 @@ bool CanCycleThroughWeapons()
 	return bResult;
 }
 
+#ifdef __EMSCRIPTEN__
+// Show the system crosshair over the canvas while the mouse aims, and hide
+// the cursor again otherwise (the game draws its own in menus).
+static void WebSetAimCursor(bool bAim)
+	{
+	static int sState = -1;
+	if (sState == (bAim ? 1 : 0))
+		return;
+	sState = bAim ? 1 : 0;
+	static SDL_Cursor* pCross = NULL;
+	if (bAim)
+		{
+		if (pCross == NULL)
+			pCross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
+		if (pCross)
+			SDL_SetCursor(pCross);
+		SDL_ShowCursor(SDL_ENABLE);
+		}
+	else
+		{
+		SDL_ShowCursor(SDL_DISABLE);
+		}
+	}
+#endif
+
 double m_ResModifierX = NULL;
 double m_ResModifierY = NULL;
 
@@ -725,6 +751,14 @@ void GetResModifer(
 			int16_t render_height = 480;
 			SDL_DisplayMode dm_Mode;
 
+#ifdef __EMSCRIPTEN__
+			// Psycho: in the browser rspGetMouse() already reports game pixels
+			// (SDL corrects for the page's CSS scaling), and the display mode
+			// would be the whole monitor, so no scaling is needed.
+			rspGetVideoMode(NULL, NULL, NULL, NULL, &render_width, &render_height, NULL, NULL);
+			screen_width = render_width;
+			screen_height = render_height;
+#else
 			//Returns 0 on success...
 			int i_Result = SDL_GetCurrentDisplayMode(0, &dm_Mode);
 
@@ -732,6 +766,7 @@ void GetResModifer(
 				screen_width = dm_Mode.w;
 				screen_height = dm_Mode.h;
 			}
+#endif
 
 			//Get rendered resolution (not alway 640x480)
 			rspGetVideoMode(NULL, NULL, NULL, NULL, &render_width, &render_height, NULL, NULL);
@@ -796,10 +831,38 @@ extern UINPUT GetLocalInput(				// Returns local input.
 			// Psycho: steer with relative motion; the browser locks the pointer
 			// on the next click into the game (Esc releases it).
 			if (!SDL_GetRelativeMouseMode())
+				{
 				SDL_SetRelativeMouseMode(SDL_TRUE);
+				// Drop motion collected before steering started.
+				SDL_GetRelativeMouseState(NULL, NULL);
+				}
 #endif
 			rspGetMouse(&sPosX, &sPosY, &sButtons);
 			rspSetMouse(MOUSE_RESET_X, MOUSE_RESET_Y);
+#ifdef __EMSCRIPTEN__
+			// Steer only while the browser has the pointer locked. Before that
+			// (until the player clicks the game) the position is absolute or
+			// jumps when relative mode starts, which reads as a hard turn and
+			// walk (the old spinning bug), so treat it as centred.
+			// Browsers also report one bogus jump as the lock engages, so ignore
+			// the first moments of each lock.
+			{
+			static Uint32 s_lockStart = 0;
+			EmscriptenPointerlockChangeEvent pl;
+			const bool bLocked = SDL_GetRelativeMouseMode()
+				&& emscripten_get_pointerlock_status(&pl) == EMSCRIPTEN_RESULT_SUCCESS && pl.isActive;
+			const Uint32 now = SDL_GetTicks();
+			if (!bLocked)
+				s_lockStart = 0;
+			else if (s_lockStart == 0)
+				s_lockStart = now ? now : 1;
+			if (!bLocked || now - s_lockStart < 200)
+				{
+				sPosX = MOUSE_RESET_X;
+				sPosY = MOUSE_RESET_Y;
+				}
+			}
+#endif
 
 			// Tweak input values.  We reduce the sensitivity by a factor of 3 to make
 			// up for increased frame rates.
@@ -845,6 +908,17 @@ extern UINPUT GetLocalInput(				// Returns local input.
 			else if (sPosY > MOUSE_RESET_Y + sThreshY)
 				input |= INPUT_BACKWARD;
 		}
+
+#ifdef __EMSCRIPTEN__
+		// Psycho: only classic steering uses pointer lock. Aiming uses the
+		// visible cursor, shown as a crosshair over the game.
+		if (g_InputSettings.m_sUseNewMouse != FALSE || g_InputSettings.m_sUseMouse == FALSE)
+			{
+			if (SDL_GetRelativeMouseMode())
+				SDL_SetRelativeMouseMode(SDL_FALSE);
+			}
+		WebSetAimCursor(g_InputSettings.m_sUseNewMouse != FALSE && g_InputSettings.m_sUseMouse != FALSE);
+#endif
 
 		//New mouse input
 		if (g_InputSettings.m_sUseNewMouse == TRUE && rspIsBackground() == FALSE) {
@@ -918,7 +992,17 @@ extern UINPUT GetLocalInput(				// Returns local input.
 			if (rotateToAngle < 0) rotateToAngle += 360;
 
 			/* Trying to make dude gradually rotate torwards the mouse pointer */
+#ifdef __EMSCRIPTEN__
+			// Psycho: turn quickly enough to feel like aiming (about 600 degrees
+			// a second). The INI's mouse sensitivity (0.2) is tuned for classic
+			// steering and made the aim lag well behind the cursor.
+			double dAimRate = g_InputSettings.m_dMouseSensitivityX * 10.0;
+			if (dAimRate < 12.0)
+				dAimRate = 12.0;
+			int16_t rotStep = (int16_t)(dAimRate * ((lCurTime - lPrevTime)/20.0));
+#else
 			int16_t rotStep = (int16_t)(g_InputSettings.m_dMouseSensitivityX * 10.0 * ((lCurTime - lPrevTime)/20.0)); //The constant is arbitrary and can be experimented on 
+#endif
 			int16_t deltaDiff = rotateToAngle - rot;
 
 			if (abs(deltaDiff) > 180) {

@@ -899,6 +899,31 @@ extern void rspUpdateDisplay(void)
 {
 }
 
+#ifdef __EMSCRIPTEN__
+// Psycho: values that must match for a memory snapshot from another session
+// to be restorable here. The browser holds pointers into memory for the SDL
+// window (event callbacks), and the frame size decides the heap layout.
+extern "C" EMSCRIPTEN_KEEPALIVE double psycho_snapshot_key(int i)
+{
+    switch (i)
+    {
+        case 0: return (double)(uintptr_t)sdlWindow;
+        case 1: return (double)(uintptr_t)sdlRenderer;
+        case 2: return (double)(uintptr_t)sdlTexture;
+        case 3: return (double)(uintptr_t)TexturePointer;
+        case 4: return (double)FramebufferWidth;
+        case 5: return (double)FramebufferHeight;
+        default: return -1;
+    }
+}
+
+// Address of the ARGB copy of the last frame, for save thumbnails.
+extern "C" EMSCRIPTEN_KEEPALIVE uintptr_t psycho_frame_ptr(void)
+{
+    return (uintptr_t)TexturePointer;
+}
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 //
 // Maps calls to API that matches display type.

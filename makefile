@@ -29,8 +29,9 @@ ifeq ($(EMSCRIPTEN),1)
              -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sINVOKE_RUN=0 \
              -sEXPORTED_RUNTIME_METHODS=FS,callMain -lidbfs.js \
              --embed-file postal_plus.ini@/defaults/POSTAL.INI \
-             --shell-file web/shell.html
+             --shell-file web/shell.html --post-js web/psycho-extras.js
   CLIENTEXE := $(BINDIR)/psycho.html
+  WEBDEPS := web/shell.html web/psycho-extras.js
 else ifeq ($(PANDORA),1)
   macosx := false
   CPUARCH := arm
@@ -381,7 +382,7 @@ $(BINDIR)/%.a: $(SRCDIR)/%.a
 	cp $< $@
 	ranlib $@
 
-$(CLIENTEXE): $(BINDIR) $(OBJS) $(LIBS)
+$(CLIENTEXE): $(BINDIR) $(OBJS) $(LIBS) $(WEBDEPS)
 	$(LINKER) -o $(CLIENTEXE) $(OBJS) $(LDFLAGS) $(LIBS)
 
 $(BINDIR) :

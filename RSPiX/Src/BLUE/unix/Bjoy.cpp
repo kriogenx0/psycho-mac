@@ -194,10 +194,8 @@ extern void GetDudeVelocity(double* d_Velocity, double* d_Angle)
 	Sint16 axis_MoveLeftRight = ms_ajsCurr[0].axis_MoveLeftRight;
 
 	*d_Velocity = sqrt(pow(axis_MoveUpDown, 2) + pow(axis_MoveLeftRight, 2)) / 32768.f;
-	if (axis_MoveLeftRight != 0)
-		*d_Angle = GetStickAngle(axis_MoveLeftRight, axis_MoveUpDown);
-	else
-		*d_Angle = 0.f; //!! FIXME
+	// GetStickAngle() handles a stick pushed straight up or down (X == 0).
+	*d_Angle = GetStickAngle(axis_MoveLeftRight, axis_MoveUpDown);
 
 	//TRACE("DudeVel X%i Y%i Vel %f Angle %f\n", (int)axis_MoveLeftRight, (int)axis_MoveUpDown, *d_Velocity, *d_Angle);
 }
@@ -212,10 +210,8 @@ extern bool GetDudeFireAngle(double* d_Angle)
 	Sint16 axis_FireUpDown = ms_ajsCurr[0].axis_FireUpDown;
 	Sint16 axis_FireLeftRight = ms_ajsCurr[0].axis_FireLeftRight;
 
-	if (axis_FireLeftRight != 0)
+	if (axis_FireLeftRight != 0 || axis_FireUpDown != 0)
 		*d_Angle = GetStickAngle(axis_FireLeftRight, axis_FireUpDown);
-	else if (axis_FireUpDown != 0)
-		*d_Angle = 0.f; //!! FIXME
 	else
 	{
 		//TRACE("DudeFire FALSE X%i Y%i", (int)axis_FireLeftRight, (int)axis_FireUpDown);
@@ -233,10 +229,56 @@ extern bool GetDudeFireAngle(double* d_Angle)
 // previous.
 //
 //////////////////////////////////////////////////////////////////////////////
+// Opens any game controllers that are attached but not yet open. Browsers
+// only reveal a gamepad after its first button press, which is long after
+// Joy_Init() ran, so this is also called while polling.
+static void OpenNewControllers(void)
+	{
+	const int sticks = SDL_NumJoysticks();
+	for (int i = 0; i < sticks; i++)
+		{
+		if (!SDL_IsGameController(i))
+			continue;
+		const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
+		bool bOpen = false;
+		int sFree = -1;
+		for (int c = 0; c < NUM_JOYSTICKS; c++)
+			{
+			if (ms_Controllers[c] == NULL)
+				{
+				if (sFree < 0)
+					sFree = c;
+				}
+			else if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(ms_Controllers[c])) == id)
+				bOpen = true;
+			}
+		if (bOpen || sFree < 0)
+			continue;
+		ms_Controllers[sFree] = SDL_GameControllerOpen(i);
+		if (ms_Controllers[sFree])
+			TRACE("Joy: opened controller %d: %s\n", sFree, SDL_GameControllerName(ms_Controllers[sFree]));
+		}
+	}
+
 extern void rspUpdateJoy(int16_t sJoy)
 	{
-        if ((sJoy > NUM_JOYSTICKS) || (ms_Controllers[sJoy] == NULL))
+        if (sJoy < 0 || sJoy >= NUM_JOYSTICKS)
             return;
+
+        if (ms_Controllers[sJoy] == NULL)
+            {
+            // Look for newly connected controllers, at most a few times a second.
+            static Uint32 s_lastScan = 0;
+            const Uint32 now = SDL_GetTicks();
+            if (s_lastScan == 0 || now - s_lastScan > 500)
+                {
+                s_lastScan = now;
+                SDL_JoystickUpdate();
+                OpenNewControllers();
+                }
+            if (ms_Controllers[sJoy] == NULL)
+                return;
+            }
 
         SDL_GameController *controller = ms_Controllers[sJoy];
         SDL_GameControllerUpdate();
@@ -248,6 +290,7 @@ extern void rspUpdateJoy(int16_t sJoy)
             ms_Controllers[sJoy] = NULL;
             SDL_memset(&ms_ajsCurr[sJoy], '\0', sizeof (JoyState));
             SDL_memset(&ms_ajsPrev[sJoy], '\0', sizeof (JoyState));
+            return;
         }
 
         SDL_memcpy(&ms_ajsPrev[sJoy], &ms_ajsCurr[sJoy], sizeof (JoyState));

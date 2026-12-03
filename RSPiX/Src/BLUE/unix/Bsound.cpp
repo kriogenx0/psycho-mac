@@ -130,6 +130,26 @@ extern int16_t rspSetSoundOutMode(				// Returns 0 if successfull, non-zero othe
     return 0;
 }
 
+#ifdef __EMSCRIPTEN__
+// Psycho: after a snapshot restore the device structure in memory belongs to
+// the saving session, while the browser's audio node calls back into the
+// device of this one. Close and reopen so the two match again.
+extern void rspWebReopenAudio(void)
+{
+    if (!audio_opened)
+        return;
+    const SDL_AudioStatus status = SDL_GetAudioStatus();
+    SDL_CloseAudio();
+    if (SDL_OpenAudio(&desired, NULL) == -1)
+    {
+        TRACE("rspWebReopenAudio(): SDL_OpenAudio failed: %s.\n", SDL_GetError());
+        audio_opened = false;
+        return;
+    }
+    SDL_PauseAudio(status == SDL_AUDIO_PAUSED ? 1 : 0);
+}
+#endif
+
 extern int16_t rspGetSoundOutMode(				// Returns 0 if successfull, non-zero otherwise
 	int32_t* plSampleRate,							// Out: Sample rate or -1 (unless NULL)
 	int32_t* plBitsPerSample,				// Out: Bits per sample or -1 (unless NULL)

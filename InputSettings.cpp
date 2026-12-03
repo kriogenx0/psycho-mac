@@ -112,7 +112,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "InputSettings.h"
-extern int rspCommandLine(const char *cmd);
 #include "game.h"
 #include "keys.h"
 
@@ -277,17 +276,18 @@ int16_t CInputSettings::LoadPrefs(
 	pPrefs->GetVal("Input", "MouseSensitivityY", m_dMouseSensitivityY, &m_dMouseSensitivityY);
 
 	pPrefs->GetVal("Input", "UseMouse", m_sUseMouse, &m_sUseMouse);
-	pPrefs->GetVal("Input", "UseNewMouse", m_sUseNewMouse, &m_sUseNewMouse);
 #ifdef __EMSCRIPTEN__
-	// Psycho: in the browser, mouse steering is an opt-in page setting
-	// (--mousesteer). It uses pointer lock and relative motion (see Bmouse.cpp),
-	// since browsers can't re-centre the cursor. Off by default: the shipped
-	// POSTAL.INI turns UseMouse on, which without pointer lock made the player
-	// spin in circles.
-	m_sUseMouse = rspCommandLine("mousesteer") ? TRUE : FALSE;
-	m_sUseNewMouse = FALSE;
+	// Psycho: in the browser the mouse aims at the cursor unless the INI says
+	// otherwise. The shipped POSTAL.INI has UseMouse = 1 and no UseNewMouse,
+	// which would select classic mouse steering; classic steering now works
+	// through pointer lock (see Bmouse.cpp) but has to be chosen on purpose,
+	// from the page's Controls panel or the game's Classic Mouse option.
+	pPrefs->GetVal("Input", "UseNewMouse", TRUE, &m_sUseNewMouse);
+	if (m_sUseMouse == FALSE)
+		m_sUseNewMouse = FALSE;
+#else
+	pPrefs->GetVal("Input", "UseNewMouse", m_sUseNewMouse, &m_sUseNewMouse);
 #endif
-
 
 	pPrefs->GetVal("Input", "UseJoystick", m_sUseJoy, &m_sUseJoy);
 
@@ -354,7 +354,7 @@ int16_t CInputSettings::LoadPrefs(
 		}
 
 #ifdef __EMSCRIPTEN__
-	// With mouse steering on, fire with the left button unless it's bound already.
+	// With the mouse on, fire with the left button unless it's bound already.
 	if (m_sUseMouse && m_asPlayMouseButtons[Fire] == 0 && m_asPlayMouseButtons[Fire2] == 0)
 		m_asPlayMouseButtons[Fire] = LeftButton;
 #endif
@@ -478,3 +478,23 @@ void CInputSettings::DefaultRotations(void)
 ///////////////////////////////////////////////////////////////////////////////
 // EOF
 ///////////////////////////////////////////////////////////////////////////////
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include "localize.h"
+#include "input.h"
+
+////////////////////////////////////////////////////////////////////////////////
+// Psycho: the page's Controls panel edits POSTAL.INI and calls this to apply
+// the new bindings to the running game straight away.
+////////////////////////////////////////////////////////////////////////////////
+extern "C" EMSCRIPTEN_KEEPALIVE int psycho_reload_input(void)
+	{
+	RPrefs prefs;
+	if (prefs.Open(g_pszPrefFileName, "rt") != 0)
+		return -1;
+	int16_t sResult = g_InputSettings.LoadPrefs(&prefs);
+	prefs.Close();
+	return sResult;
+	}
+#endif
