@@ -78,6 +78,23 @@
     });
   }
 
+  // Phones and tablets: lighter shadows and resolution.
+  var coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  // Resolution scale, lowered while frames come too slowly and raised again
+  // when there is room.
+  var resScale = 1, frameTimes = [], lastFrameAt = 0;
+  function adaptResolution() {
+    var now = performance.now();
+    if (lastFrameAt && now - lastFrameAt < 250) frameTimes.push(now - lastFrameAt);
+    lastFrameAt = now;
+    if (frameTimes.length < 90) return;
+    frameTimes.sort(function (a, b) { return a - b; });
+    var median = frameTimes[frameTimes.length >> 1];
+    frameTimes = [];
+    if (median > 24 && resScale > 0.5) resScale = Math.max(0.5, resScale * 0.85);
+    else if (median < 18 && resScale < 1) resScale = Math.min(1, resScale / 0.9);
+  }
+
   function init() {
     canvas = document.getElementById('canvas3d');
     if (!canvas) {
@@ -86,7 +103,7 @@
       document.getElementById('stage').appendChild(canvas);
     }
     try {
-      renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: !coarse, powerPreference: 'high-performance' });
     } catch (e) {
       console.warn('psycho 3d: no WebGL', e);
       failed = true;
@@ -105,7 +122,7 @@
     scene.add(hemi);
     sun = new THREE.DirectionalLight(0xfff1dc, 1.5);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
     var sc = sun.shadow.camera;
     sc.left = -520; sc.right = 520; sc.top = 520; sc.bottom = -520; sc.near = 10; sc.far = 2400;
     sun.shadow.bias = -0.0008;
@@ -557,7 +574,14 @@
     // Look at the player, or the middle of the engine's own view.
     var tx, ty, tz, rot = 0;
     if (dude) { tx = dude.x; ty = dude.y; tz = dude.z; rot = dude.rot; }
-    else {
+    if (Module.psycho3DCam === 'classic' || !dude) {
+      // Classic: frame what the engine's own camera frames (it keeps the
+      // view inside the level), at the player's height.
+      ty = dude ? dude.y : 0;
+      tx = v[0] + v[2] / 2;
+      tz = (v[1] + v[3] / 2 + L.cos * ty) / L.sin;
+    }
+    if (false) {
       tx = v[0] + v[2] / 2;
       ty = 0;
       tz = (v[1] + v[3] / 2) / L.sin;
@@ -627,7 +651,7 @@
     st.width = w + 'px'; st.height = h + 'px';
     st.transform = 'none';
     st.pointerEvents = 'none';
-    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2) * resScale;
     // Keep the drawing buffer reasonable on very large screens.
     var maxPx = 3840 * 2160, px = w * h * dpr * dpr;
     if (px > maxPx) dpr *= Math.sqrt(maxPx / px);
@@ -677,6 +701,7 @@
       levelHood = fr.hood;
       deadSerial = -1;
     }
+    adaptResolution();
     if (!layoutCanvas(fr, gameW, gameH)) return;
 
     // Living models.

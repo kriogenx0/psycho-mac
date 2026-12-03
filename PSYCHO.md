@@ -181,6 +181,11 @@ engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
   height and passes the realm point to `psycho3d_set_aim()`; `GetLocalInput()`
   (input.cpp) aims there instead of mapping the 2D cursor.
 - Recording only runs while the 3D view is on (`psycho3d_enable()`).
+- Speed (phase 4): the drawing resolution drops (to half at most) while
+  frames arrive slower than about 40 a second and recovers when there is
+  room. Phones and tablets get 1024 shadow maps, no antialiasing and at most
+  1.5x pixel density. The Classic camera frames what the engine's own camera
+  frames, so it stays inside the level like the 2D view.
 - Effects (phase 2): every 2D sprite the scene draws that belongs to a thing
   (fire, explosions, smoke, sparks, muzzle flashes; not level layers or the
   blob shadows) is recorded with a plain 8-bit copy of its image (and alpha
@@ -194,7 +199,8 @@ engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
 - The frame data goes to the page as a table of 32-bit values
   (`Module.psycho3DFrameRaw`), since EM_ASM takes at most 16 arguments.
 
-Planned next phase: a pass over every level, speed tuning and phones.
+Later: real shapes for trees and poles (the level data only gives them a
+height) and walls for indoor levels whose height map is flat.
 
 ## Controls and saves in the browser
 
