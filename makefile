@@ -468,3 +468,19 @@ clean:
 	rm -f RSPiX_wrap.c RSPiX_wrap.cxx RSPiX_wrap.o _RSPiX.so RSPiX.py
 
 # end of Makefile ...
+
+# ---------------------------------------------------------------------------
+# Psycho asset forge: a native tool that links the engine and writes original
+# game data in the engine's own formats. See tools/forge/README.md.
+FORGEOBJS := $(filter-out $(BINDIR)/main.o,$(OBJS)) $(BINDIR)/forge_enginemain.o \
+             $(patsubst tools/forge/%.cpp,$(BINDIR)/forge/%.o,$(wildcard tools/forge/*.cpp))
+
+$(BINDIR)/forge_enginemain.o: main.cpp
+	$(CXX) -c -o $@ $< $(CFLAGS) -Dmain=psycho_engine_main
+
+$(BINDIR)/forge/%.o: tools/forge/%.cpp $(wildcard tools/forge/*.h)
+	@mkdir -p $(BINDIR)/forge
+	$(CXX) -c -o $@ $< $(CFLAGS) -Itools/forge
+
+forge: debugoff $(BINDIR) $(FORGEOBJS)
+	$(LINKER) -o $(BINDIR)/psycho-forge $(FORGEOBJS) $(LDFLAGS) $(LIBS)

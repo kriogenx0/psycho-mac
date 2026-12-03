@@ -848,6 +848,31 @@ extern void rspPresentFrame(void)
             *dst = apeApp[*src].argb;
         }
 
+    // Testing aid: PSYCHO_SCREENSHOT=<dir> writes every Nth presented frame
+    // (PSYCHO_SCREENSHOT_EVERY, default 60) as <dir>/frameNNNNN.ppm.
+    {
+        static const char *shotdir = SDL_getenv("PSYCHO_SCREENSHOT");
+        static int shotevery = SDL_getenv("PSYCHO_SCREENSHOT_EVERY") ? SDL_atoi(SDL_getenv("PSYCHO_SCREENSHOT_EVERY")) : 60;
+        static int framecount = 0;
+        if (shotdir && shotevery > 0 && (framecount++ % shotevery) == 0)
+        {
+            char path[1024];
+            SDL_snprintf(path, sizeof (path), "%s/frame%05d.ppm", shotdir, framecount - 1);
+            FILE *fp = fopen(path, "wb");
+            if (fp)
+            {
+                fprintf(fp, "P6\n%d %d\n255\n", FramebufferWidth, FramebufferHeight);
+                for (int i = 0; i < FramebufferWidth * FramebufferHeight; i++)
+                {
+                    const Uint32 c = TexturePointer[i];
+                    const Uint8 rgb[3] = { (Uint8)(c >> 16), (Uint8)(c >> 8), (Uint8)c };
+                    fwrite(rgb, 1, 3, fp);
+                }
+                fclose(fp);
+            }
+        }
+    }
+
     SDL_UpdateTexture(sdlTexture, NULL, TexturePointer, FramebufferWidth * 4);
     SDL_RenderClear(sdlRenderer);
     SDL_RenderCopy(sdlRenderer, sdlTexture, NULL, NULL);

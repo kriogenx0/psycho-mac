@@ -1,0 +1,82 @@
+"""Level plans.
+
+Each plan describes one hood (its painted layout) and the realm placed on it.
+All coordinates are background pixels: x to the right, y down the screen, on
+the ground plane.  Rectangles are (x0, y0, x1, y1) with y1 the south edge.
+"""
+
+MAPLE_COURT = {
+    "name": "maple",
+    "title": "Maple Court",
+    "briefing": "A quiet street of shops and houses. Somebody here wants you gone.",
+    "size": (1280, 1024),
+    "seed": 11,
+    "roads": [
+        {"rect": (10, 470, 1270, 540)},
+        {"rect": (600, 26, 670, 470)},
+        {"rect": (600, 540, 670, 1014)},
+    ],
+    "sidewalks": [
+        {"rect": (10, 450, 600, 470)}, {"rect": (670, 450, 1270, 470)},
+        {"rect": (10, 540, 600, 560)}, {"rect": (670, 540, 1270, 560)},
+        {"rect": (580, 26, 600, 450)}, {"rect": (670, 26, 690, 450)},
+        {"rect": (580, 560, 600, 1014)}, {"rect": (670, 560, 690, 1014)},
+    ],
+    "lots": [
+        {"rect": (720, 345, 1250, 448)},
+    ],
+    "lights": [
+        {"pos": (575, 455)}, {"pos": (700, 455)}, {"pos": (575, 575)}, {"pos": (700, 575)},
+    ],
+    "buildings": [
+        # North west: two houses.
+        {"rect": (60, 210, 270, 330), "height": 70, "wall": "sand", "roof": "brick", "door": 165},
+        {"rect": (330, 240, 545, 355), "height": 64, "wall": "blue", "roof": "asphalt", "door": 440},
+        # North east: a grocery with a flat roof.
+        {"rect": (760, 170, 1150, 320), "height": 96, "wall": "brick", "roof": "concrete", "flat": True,
+         "door": 955, "door_ramp": "teal", "sign": True},
+        # South east: houses and a garage.
+        {"rect": (740, 720, 930, 830), "height": 66, "wall": "olive", "roof": "dirt", "door": 835},
+        {"rect": (1000, 700, 1220, 820), "height": 72, "wall": "concrete", "roof": "purple", "door": 1110},
+        {"rect": (1040, 905, 1200, 985), "height": 50, "wall": "gray", "roof": "asphalt", "flat": True, "door": 1120},
+    ],
+    "hedges": [
+        # Park square in the south west.
+        {"rect": (60, 620, 260, 634)}, {"rect": (340, 620, 540, 634)},
+        {"rect": (60, 950, 540, 964)},
+        {"rect": (60, 634, 74, 950)}, {"rect": (526, 634, 540, 950)},
+        # Front yards.
+        {"rect": (40, 400, 290, 412)},
+    ],
+    "fences": [
+        {"rect": (320, 400, 560, 406), "ramp": "sand"},
+        {"rect": (730, 860, 950, 866), "ramp": "dirt"},
+        {"rect": (990, 860, 1240, 866), "ramp": "sand"},
+    ],
+    "trees": [
+        {"pos": (120, 700)}, {"pos": (200, 780), "r": 30}, {"pos": (420, 700)}, {"pos": (460, 860), "r": 32},
+        {"pos": (160, 900)}, {"pos": (300, 820), "r": 22, "ramp": "grass"},
+        {"pos": (40, 150)}, {"pos": (300, 120), "r": 30}, {"pos": (520, 110)},
+        {"pos": (720, 120), "ramp": "grass"}, {"pos": (1220, 140), "r": 30},
+        {"pos": (960, 640)}, {"pos": (1180, 620), "r": 22}, {"pos": (730, 990)},
+    ],
+    "cars": [
+        {"pos": (760, 440), "ramp": "blue"},
+        {"pos": (880, 440), "ramp": "blood"},
+        {"pos": (1120, 440), "ramp": "olive", "size": (74, 36)},
+        {"pos": (300, 532), "ramp": "purple"},
+    ],
+    # Realm contents (ground coordinates as above).
+    "title": "Maple Court",
+    "briefing": "A quiet street of shops and houses. Somebody here wants you gone.",
+    "player": (635, 505),
+    "pickups": [((600, 540), "health", 50), ((680, 540), "bullets", 100), ((560, 470), "grenades", 6)],
+    "barrels": [(700, 470)],
+    "enemies": [
+        (220, 520), (420, 380), (820, 380), (1000, 520), (980, 400),
+        (300, 760), (450, 900), (850, 900), (1150, 860), (640, 800),
+        (640, 200), (1180, 520),
+    ],
+}
+
+MAPS = [MAPLE_COURT]
