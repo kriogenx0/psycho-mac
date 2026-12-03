@@ -916,6 +916,7 @@ extern Uint8 *rspWebScreenBuffer(int *pW, int *pH)
     *pW = FramebufferWidth; *pH = FramebufferHeight;
     return PalettedTexturePointer;
 }
+extern void rspWeb3DFrame(const void *pvPalette, int W, int H);	// web3d.cpp
 
 static void WebHDFrame(void)
 {
@@ -938,6 +939,7 @@ extern void rspPresentFrame(void)
     if (!sdlWindow) return;
 #ifdef __EMSCRIPTEN__
     WebHDFrame();
+    rspWeb3DFrame(apeApp, FramebufferWidth, FramebufferHeight);
     WebPresentCount++;
 #endif
 

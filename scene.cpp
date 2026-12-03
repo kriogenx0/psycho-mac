@@ -320,6 +320,7 @@
 
 #include "RSPiX.h"
 #include "scene.h"
+#include "web3d.h"
 #include "game.h"
 #include "alphablitforpostal.h"
 #include "reality.h"
@@ -681,6 +682,11 @@ CScene::Render3D(
 		// Use current top-level matrix.
 		ptransRender	= ps3Cur->m_ptrans;
 		}
+
+#ifdef __EMSCRIPTEN__
+	// Psycho: record the model for the 3D view (web3d.cpp).
+	rspWeb3DNoteModel(ps3Cur, ptransRender, SCREEN2MODEL_RATIO);
+#endif
 
 	// Here's the deal with m_pipeline. :
 	// X == Origin.
@@ -1664,6 +1670,11 @@ void CScene::Render(
 
 	CSprite*	psprXRayee	= NULL;	// XRayee when not NULL.
 
+#ifdef __EMSCRIPTEN__
+	// Psycho: start a new list of models for the 3D view (web3d.cpp).
+	rspWeb3DBeginScene(phood, sSrcX, sSrcY, sW, sH, sDstX, sDstY);
+#endif
+
 	// Go through all the layers, back to front
 	for (int16_t sLayer = 0; sLayer < m_sNumLayers; sLayer++)
 		{
@@ -2014,6 +2025,12 @@ void CScene::DeadRender3D(					// Returns nothing.
 			rcClip.sH	= pimDst->m_sHeight;
 			}
 
+#ifdef __EMSCRIPTEN__
+		// Psycho: bodies painted into the background stay in the 3D view.
+		static int	ms_sDeadDepth	= 0;
+		if (ms_sDeadDepth++ == 0)
+			rspWeb3DBeginDead(true);
+#endif
 #if 1
 		// Render.
 		Render3D(
@@ -2044,6 +2061,10 @@ void CScene::DeadRender3D(					// Returns nothing.
 			// Next, please.
 			psprite	= psprite->m_psprNext;
 			}
+#ifdef __EMSCRIPTEN__
+		if (--ms_sDeadDepth == 0)
+			rspWeb3DBeginDead(false);
+#endif
 #else
 		Render(				// Returns nothing.
 			pimDst,			// Destination image.

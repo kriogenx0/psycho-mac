@@ -127,6 +127,39 @@ still happens and nothing reads the HD one.
   smooth edges in Sharp and Smooth scaling and hard ones in Pixelated.
 - Corpses that the engine paints into the level background stay original.
 
+## 3D view
+
+Display > View switches between 2D (default) and 3D; Display > 3D camera
+picks Classic (looks north like the original, tilted at the level's own view
+angle) or Chase (behind the player). It is Phase 1 of a full 3D version: the
+engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
+
+- POSTAL's people, weapons and items are already 3D models that the engine
+  flattens to pixels each frame. `web3d.cpp` records every model
+  `CScene::Render3D()` draws: its RSop points, RMesh triangles and RTexture
+  colours (static game data, read straight out of wasm memory), its full
+  transform scaled to realm units (4.5 x the hood's 3D scale), and the realm
+  position of its thing. Bodies the engine paints into the background
+  (`DeadRender3D()`) are kept in a separate list for the rest of the level.
+- `psycho3d_level()` gives the page the background image and a grid of the
+  attribute map's heights (every 4 pixels). `web/psycho-3d.js` builds a
+  terrain from it, with walls where heights change, and paints each vertex
+  with the art pixel the original camera saw there (`y2d = sin * z - cos * y`).
+  The AI-upscaled art is used when the private pack has it. Faces the 1997
+  view could not see (backs and sides of buildings) are stretched for now.
+- three.js (`web/three.module.min.js`, r170, MIT) draws it into `#canvas3d`,
+  placed over the part of the screen where the level is shown, so the HUD
+  stays 2D. A sun casts soft shadows from buildings and people. Palette fades
+  dim the canvas.
+- Mouse aim: the page casts the cursor into the 3D scene at the player's
+  height and passes the realm point to `psycho3d_set_aim()`; `GetLocalInput()`
+  (input.cpp) aims there instead of mapping the 2D cursor.
+- Recording only runs while the 3D view is on (`psycho3d_enable()`).
+
+Planned next phases: effects (fire, explosions, bullets, blood) and their
+lights in 3D; proper building walls and roofs so the camera can look from any
+side, and a first-person camera; then a pass over every level and phones.
+
 ## Controls and saves in the browser
 
 - Mouse: aims at the cursor by default (UseNewMouse defaults to 1 on the web).

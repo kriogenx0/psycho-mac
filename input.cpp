@@ -188,6 +188,7 @@
 
 #include "RSPiX.h"
 #include "input.h"
+#include "web3d.h"
 #ifdef __EMSCRIPTEN__
 #include "SDL.h"
 #include <emscripten/html5.h>
@@ -956,6 +957,10 @@ extern UINPUT GetLocalInput(				// Returns local input.
 			double mouseZ_3d = 0;
 
 			MapScreen2Realm(prealm, pcamera, adjMousePosX, adjMousePosY, &mouseX_3d, &mouseY_3d, &mouseZ_3d);
+#ifdef __EMSCRIPTEN__
+			// Psycho: in the 3D view, aim where the cursor points in the level.
+			rspWeb3DAim(&mouseX_3d, &mouseY_3d, &mouseZ_3d);
+#endif
 
 			dudePosX = pdude->m_dX;
 			dudePosY = pdude->m_dZ;
