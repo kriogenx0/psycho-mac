@@ -688,7 +688,9 @@ extern int16_t rspSetVideoMode(	// Returns 0 if successfull, non-zero otherwise
         // page scales with CSS. Fullscreen and mouse grab are requested by the page.
         RequestedWidth = FramebufferWidth;
         RequestedHeight = FramebufferHeight;
-        mouse_grabbed = false;
+        // Mouse input is live (menus and, with --mousesteer, steering via
+        // pointer lock); the cursor itself is never grabbed or warped.
+        mouse_grabbed = true;
         if (0)
 #else
         if (!rspCommandLine("windowed"))
@@ -700,8 +702,10 @@ extern int16_t rspSetVideoMode(	// Returns 0 if successfull, non-zero otherwise
                 flags |= SDL_WINDOW_FULLSCREEN;
         }
 
+#ifndef __EMSCRIPTEN__
         if (mouse_grabbed)
             flags |= SDL_WINDOW_INPUT_GRABBED;
+#endif
 
 #if PLATFORM_IOS
         flags |= SDL_WINDOW_BORDERLESS;   // don't show the status bar

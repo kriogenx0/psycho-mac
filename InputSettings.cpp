@@ -112,6 +112,7 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "InputSettings.h"
+extern int rspCommandLine(const char *cmd);
 #include "game.h"
 #include "keys.h"
 
@@ -278,10 +279,12 @@ int16_t CInputSettings::LoadPrefs(
 	pPrefs->GetVal("Input", "UseMouse", m_sUseMouse, &m_sUseMouse);
 	pPrefs->GetVal("Input", "UseNewMouse", m_sUseNewMouse, &m_sUseNewMouse);
 #ifdef __EMSCRIPTEN__
-	// Psycho: mouse steering re-centres the cursor every frame (SDL_WarpMouse),
-	// which browsers don't allow, so the player would spin in circles. Play with
-	// the keyboard (twin-stick) controls in the browser.
-	m_sUseMouse = FALSE;
+	// Psycho: in the browser, mouse steering is an opt-in page setting
+	// (--mousesteer). It uses pointer lock and relative motion (see Bmouse.cpp),
+	// since browsers can't re-centre the cursor. Off by default: the shipped
+	// POSTAL.INI turns UseMouse on, which without pointer lock made the player
+	// spin in circles.
+	m_sUseMouse = rspCommandLine("mousesteer") ? TRUE : FALSE;
 	m_sUseNewMouse = FALSE;
 #endif
 
@@ -349,6 +352,12 @@ int16_t CInputSettings::LoadPrefs(
 				szDescriptor);
 			}
 		}
+
+#ifdef __EMSCRIPTEN__
+	// With mouse steering on, fire with the left button unless it's bound already.
+	if (m_sUseMouse && m_asPlayMouseButtons[Fire] == 0 && m_asPlayMouseButtons[Fire2] == 0)
+		m_asPlayMouseButtons[Fire] = LeftButton;
+#endif
 
 	if (!sResult)
 		{

@@ -31,6 +31,9 @@
   #fs { position:absolute; right:8px; top:8px; opacity:.35; padding:4px 10px; font-size:12px; }
   #fs:hover { opacity:1; }
   input[type=file] { display:none; }
+  label.opt { display:block; margin-top:18px; cursor:pointer; }
+  label.opt input { accent-color:var(--accent); margin-right:6px; }
+  label.opt span { display:block; color:var(--muted); font-size:13px; margin:2px 0 0 24px; }
 </style>
 </head>
 <body>
@@ -51,6 +54,8 @@
       <button id="play">Play</button>
       <button id="forget" class="ghost">Forget game files</button>
     </div>
+    <label class="opt"><input type="checkbox" id="mousesteer"> Mouse steering
+      <span>Move the mouse left/right to turn and up/down to walk, left click to fire. Click the game to lock the mouse, Esc to release.</span></label>
   </div>
   <progress id="bar" max="1" value="0"></progress>
   <div id="status">Loading engine…</div>
@@ -220,8 +225,12 @@
     // Persist settings and saved games regularly and when the tab is hidden.
     setInterval(function () { sync(false).catch(function () {}); }, 15000);
     document.addEventListener('visibilitychange', function () { if (document.hidden) sync(false).catch(function () {}); });
-    Module.callMain([]);
+    var steer = $('mousesteer').checked;
+    try { localStorage.setItem('psycho.mousesteer', steer ? '1' : '0'); } catch (e) {}
+    Module.callMain(steer ? ['--mousesteer'] : []);
   });
+
+  try { $('mousesteer').checked = localStorage.getItem('psycho.mousesteer') === '1'; } catch (e) {}
 
   $('fs').addEventListener('click', function () {
     var st = $('stage');

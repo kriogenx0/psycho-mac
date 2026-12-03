@@ -95,6 +95,18 @@ extern void rspGetMouse(
 
     int x, y;
     const Uint32 buttons = SDL_GetMouseState(&x, &y);
+#ifdef __EMSCRIPTEN__
+    // Psycho: browsers can't warp the cursor, so in relative (pointer lock)
+    // mode report the motion since the last call as an offset from the point
+    // the engine would have re-centred to (320,240; see input.cpp).
+    if (SDL_GetRelativeMouseMode())
+    {
+        int dx = 0, dy = 0;
+        SDL_GetRelativeMouseState(&dx, &dy);
+        x = 320 + dx;
+        y = 240 + dy;
+    }
+#endif
     SET(psX, x);
     SET(psY, y);
     // TRACE("x = %d, y = %d\n");
@@ -256,6 +268,14 @@ extern void rspSetMouse(
 	{
         if (!mouse_grabbed)
             return;  // drop mouse events if input isn't grabbed.
+#ifdef __EMSCRIPTEN__
+        // Browsers can't warp the cursor; in relative mode just drop pending motion.
+        if (SDL_GetRelativeMouseMode())
+        {
+            SDL_GetRelativeMouseState(NULL, NULL);
+            return;
+        }
+#endif
         SDL_WarpMouseInWindow(sdlWindow, sX, sY);
 	}
 

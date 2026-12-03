@@ -188,6 +188,9 @@
 
 #include "RSPiX.h"
 #include "input.h"
+#ifdef __EMSCRIPTEN__
+#include "SDL.h"
+#endif
 #include "CompileOptions.h"
 
 #ifdef MOBILE
@@ -789,6 +792,12 @@ extern UINPUT GetLocalInput(				// Returns local input.
 		{
 			int16_t	sPosX, sPosY;
 			int16_t	sThreshY;
+#ifdef __EMSCRIPTEN__
+			// Psycho: steer with relative motion; the browser locks the pointer
+			// on the next click into the game (Esc releases it).
+			if (!SDL_GetRelativeMouseMode())
+				SDL_SetRelativeMouseMode(SDL_TRUE);
+#endif
 			rspGetMouse(&sPosX, &sPosY, &sButtons);
 			rspSetMouse(MOUSE_RESET_X, MOUSE_RESET_Y);
 
