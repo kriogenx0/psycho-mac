@@ -28,6 +28,9 @@ RUN make EMSCRIPTEN=1 -j"$(nproc)" \
  && if [ -f bin-web/psycho.data ]; then cp bin-web/psycho.data /out/; fi
 
 FROM nginx:1.27-alpine
+# Node runs the online co-op relay (server/relay.mjs) next to nginx.
+RUN apk add --no-cache nodejs
+COPY server/relay.mjs /opt/psycho-relay/relay.mjs
 COPY web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY web/entrypoint.d/ /docker-entrypoint.d/
 COPY --from=build /out/ /usr/share/nginx/html/

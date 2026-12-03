@@ -214,6 +214,11 @@ def build(out):
         ini += ["[Realm%d]" % n, "RealmEasy = %s" % rel, "RealmMedium = %s" % rel,
                 "RealmHard = %s" % rel, "Title = %s" % plan.get("title", plan["name"]),
                 "Bg = res/cutscene/%s.bmp" % plan["name"], "Text = %s" % plan.get("briefing", ""), ""]
+    # Online co-op (WebCoop.cpp) plays the same maps; the engine warps one
+    # player in per browser at the map's start point.
+    for n, plan in enumerate(maps.MAPS, 1):
+        rel = "res/levels/single/%s.rlm" % plan["name"]
+        ini += ["[RealmCoopNet%d]" % n, "Realm = %s" % rel, "Title = %s" % plan.get("title", plan["name"]), ""]
     path = out.path("res/levels/postal_plus_realms.ini")
     with open(path, "w") as f:
         f.write("\n".join(ini))

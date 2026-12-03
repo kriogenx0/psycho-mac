@@ -136,6 +136,8 @@ def build_guis(out, full):
     write_gui(out, tmp, "menu/checkbox0.gui", ["item 0 multibtn 0 0 20 20 border=0 states=%s" % states], colors)
     for name, n in (("JoinIP", 64), ("HostName", 32), ("PlayerName", 16), ("NetPort", 6)):
         write_gui(out, tmp, "menu/%s.gui" % name.lower(), ["item 0 edit 0 0 180 22 maxtext=%d border=1" % n], colors)
+    # Shown over a network game when another player stops responding.
+    write_gui(out, tmp, "menu/netprob.gui", ["item 0 txt 0 0 420 24 border=0"], colors)
     for name in ("PlayerColor", "NetProto", "NetConnectionTxt", "InputItm"):
         write_gui(out, tmp, "menu/%s.gui" % name.lower(), ["item 0 txt 0 0 %d 18 border=0" % (110 if name == "InputItm" else 180)], colors)
 

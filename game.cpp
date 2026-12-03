@@ -565,6 +565,7 @@
 #include "main.h"
 #include "menus.h"
 #include "game.h"
+#include "WebCoop.h"
 #include "localize.h"
 #include "play.h"
 #include "title.h"
@@ -769,6 +770,9 @@ static int16_t ms_sForegroundCursorShowLevel	= INVALID_CURSOR_SHOW_LEVEL;
 
 // Used by random number stuff
 static int32_t m_lRandom = 1;
+#ifdef __EMSCRIPTEN__
+extern int32_t GetRandState(void) { return m_lRandom; }
+#endif
 static RFile* m_pfileRandom = 0;
 
 // Used by if-logging schtuff.
@@ -1515,6 +1519,18 @@ static int16_t GameCore(void)		// Returns 0 on success.
 		// Reset next action.
 		actionNext	= ACTION_NOTHING;
 
+#ifdef __EMSCRIPTEN__
+		// Psycho: the page asks to host or join an online co-op game.
+		if (m_action == ACTION_NOTHING && bMenuActive)
+			{
+			int16_t sCoop = WebCoop_Request();
+			if (sCoop == 1)
+				m_action = ACTION_PLAY_HOST;
+			else if (sCoop == 2)
+				m_action = ACTION_PLAY_CONNECT;
+			}
+#endif
+
 		// Any action to handle?
 		if (m_action != ACTION_NOTHING)
 			{
@@ -1601,7 +1617,12 @@ static int16_t GameCore(void)		// Returns 0 on success.
 						// Use the net game dialog to join a multiplayer game
 						CNetClient* pnetclient = new CNetClient;
 						NetMsg msg;
+						
+#ifdef __EMSCRIPTEN__
+						if (WebCoop_Lobby(pnetclient, NULL, &msg) == 0)
+#else
 						if (DoNetGameDialog(pnetclient, bBrowse, NULL, &msg) == 0)
+#endif
 							{
 							// If the game was actually started...
 							if (msg.msg.nothing.ucType == NetMsg::START_GAME)
@@ -1643,6 +1664,9 @@ static int16_t GameCore(void)		// Returns 0 on success.
 
 								// Close synchronization logs, if opened.
 								CloseSynchLogs();
+#ifdef __EMSCRIPTEN__
+								WebCoop_GameOver();
+#endif
 								}
 							}
 						delete pnetclient;
@@ -1683,7 +1707,12 @@ static int16_t GameCore(void)		// Returns 0 on success.
 						CNetClient* pnetclient = new CNetClient;
 						CNetServer* pnetserver = new CNetServer;
 						NetMsg msg;
+						
+#ifdef __EMSCRIPTEN__
+						if (WebCoop_Lobby(pnetclient, pnetserver, &msg) == 0)
+#else
 						if (DoNetGameDialog(pnetclient, false, pnetserver, &msg) == 0)
+#endif
 							{
 							// If the game was actually started...
 							if (msg.msg.nothing.ucType == NetMsg::START_GAME)
@@ -1724,6 +1753,9 @@ static int16_t GameCore(void)		// Returns 0 on success.
 #endif
 								// Close synchronization logs, if opened.
 								CloseSynchLogs();
+#ifdef __EMSCRIPTEN__
+								WebCoop_GameOver();
+#endif
 								}
 							}
 						delete pnetserver;
@@ -2782,6 +2814,10 @@ static int16_t OpenSaks(void)
 
 	// Set the appropriate quality.
 	g_GameSettings.m_eCurSoundQuality	= (SampleMaster::SoundQuality)( ( (lSamplesPerSec / 11025) - 1) * 2 + ( (lDevBitsPerSample / 8) - 1) );
+	// Psycho: rates and sample sizes outside the original table (no audio
+	// device, or 48 kHz / float output) must not index past it.
+	if (g_GameSettings.m_eCurSoundQuality < 0 || g_GameSettings.m_eCurSoundQuality >= SampleMaster::NumSoundQualities)
+		g_GameSettings.m_eCurSoundQuality = (SampleMaster::SoundQuality)(SampleMaster::NumSoundQualities - 1);
 
 	// Set volumes based on quality's category adjustor.
 	int16_t	i;

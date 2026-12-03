@@ -96,6 +96,10 @@
 
 #include "RSPiX.h"
 #include "netclient.h"
+#ifdef __EMSCRIPTEN__
+#include "WebCoop.h"
+extern int32_t GetRandState(void);
+#endif
 #include "NetDlg.h"
 
 // This is the maximum size of the peer messages.
@@ -1527,6 +1531,11 @@ bool CNetClient::CanDoFrame(							// Returns true if frame can be done, false o
 		// If we have everything we need to go to the next frame, do it now
 		if (bResult)
 			{
+#ifdef __EMSCRIPTEN__
+			// Psycho: remember the game's random state at each frame, so the
+			// co-op page can check that every player's game stays in sync.
+			WebCoop_FrameCheck((uint32_t)m_seqFrame, GetRandState());
+#endif
 			// Let SendToPeers know we have a frame to render
 			m_bSendNextFrame = true;
 			// Set our max time out for the next frame

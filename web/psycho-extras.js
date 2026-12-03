@@ -197,9 +197,16 @@
       .then(function (b) { return new Uint8Array(b); });
   }
   var busy = false;
+  // Snapshots can't work in an online co-op game (web/psycho-coop.js): the
+  // other players' games carry on without this one.
+  function coopBlocks(opts) {
+    if (!Module.psychoCoopActive) return false;
+    if (!opts.quiet) toast('Saving and loading are off during online co-op.', true);
+    return true;
+  }
   function saveTo(slot, opts) {
     opts = opts || {};
-    if (busy) return Promise.resolve(false);
+    if (busy || coopBlocks(opts)) return Promise.resolve(false);
     var snap;
     try { snap = capture(); } catch (e) { if (!opts.quiet) toast(e.message, true); return Promise.resolve(false); }
     busy = true;
@@ -223,7 +230,7 @@
   }
   function loadFrom(slot, opts) {
     opts = opts || {};
-    if (busy) return Promise.resolve(false);
+    if (busy || coopBlocks(opts)) return Promise.resolve(false);
     if (!running) { toast('Start the game first, then load.', true); return Promise.resolve(false); }
     busy = true;
     if (!opts.quiet) toast('Loading…');
@@ -264,7 +271,7 @@
   }, 5000);
   document.addEventListener('visibilitychange', function () { if (document.hidden) autoSave(); });
   window.addEventListener('pagehide', function () {
-    if (!autoReady || !running || !betweenFrames() || !buildId || !dbp) return;
+    if (!autoReady || !running || !betweenFrames() || !buildId || !dbp || Module.psychoCoopActive) return;
     try {
       var snap = capture();
       snap.meta.build = buildId;
@@ -280,6 +287,7 @@
   // On page load: if there is a compatible autosave, start the game by itself
   // and restore it as soon as the engine has set up its window and audio.
   function resumeOnLoad() {
+    if (/[?&]room=/.test(location.search)) { autoReady = true; return; }   // Joining a co-op game.
     Promise.all([buildIdPromise, tx('readonly', function (st) { return st.get(AUTO); }).catch(function () { return null; })]).then(function (r) {
       var rec = r[1];
       if (!rec || !rec.meta || rec.meta.build !== buildId) { autoReady = true; return; }

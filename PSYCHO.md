@@ -241,6 +241,46 @@ height) and walls for indoor levels whose height map is flat.
   - Start-up must allocate identically every session (the SDL window pointer
     is checked), so `rspWebYieldIfStale()` doesn't yield before the first frame.
 
+## Online co-op
+
+Up to 4 players play a level together over the internet, all against its
+hostiles. "Play co-op" on the start screen (or Co-op in the game's top bar)
+opens a room and shows an invite link (`/?room=CODE`); friends open it and
+press Join game, and the host presses Start. Works on both domains; on
+psycho.kriogenx.com friends need a sign-in, psycho.danceparty.games is open.
+
+- The engine's own network game does the work: every browser runs the same
+  simulation in lockstep and only inputs are exchanged (`NetClient.cpp`,
+  `NetServer.cpp`, `netmsgr.cpp`), with the engine's co-op mode (players on the
+  same side, respawning). Wasm floats are deterministic, so browsers agree.
+- Transport: browsers can't open sockets, so `ProtoWeb.cpp` replaces
+  `ProtoBSDIP.cpp` in the web build with a small virtual network. Each browser
+  in a room is host `10.77.0.<slot>` (the room's creator is slot 1 and runs the
+  game server); stream sockets act like TCP (SYN/SYNACK/DATA/FIN/RST) and
+  datagram sockets like UDP. Packets go through one WebSocket per browser.
+- Relay: `server/relay.mjs` (plain Node, no dependencies) runs in the same
+  container, started by `web/entrypoint.d/40-psycho-relay.sh`; nginx proxies
+  `/net/<ROOM>` to it on port 8081. It only forwards packets between members
+  of a room and passes small JSON notes between pages. When the host leaves,
+  the room closes.
+- Lobby: the original network dialogs need screens Psycho doesn't have, so
+  `WebCoop_Lobby()` (`WebCoop.cpp`) runs the same client/server handshake
+  while the page (`web/psycho-coop.js`) shows the room. The page asks the
+  engine to host or join through `Module.psychoCoop`; `GameCore()` (game.cpp)
+  picks that up while the main menu is showing.
+- Levels: the forge writes a `[RealmCoopNet<n>]` section for each map in
+  `postal_plus_realms.ini`; each player warps in at the map's start point.
+- Speed: one game frame per 33 ms at most, with up to 4 frames for packets to
+  arrive (`frameMs` and `lag` in `psycho-coop.js`; testable through
+  localStorage `psycho-coop-frame` / `psycho-coop-lag`). Everyone runs at the
+  speed of the slowest browser, so a hidden tab (throttled timers) slows the
+  whole game.
+- Sync check: at each frame `CNetClient::CanDoFrame()` reports the game's
+  random state to the page; every 64 frames pages compare it and warn the
+  players if their games have drifted apart.
+- Saves, loads and autosave are off during a co-op game, and an invite link
+  never resumes an autosave.
+
 ## Status
 
 1. Native Linux/SDL2 build: compiles and links.

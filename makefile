@@ -30,7 +30,7 @@ ifeq ($(EMSCRIPTEN),1)
              -sEXPORTED_RUNTIME_METHODS=FS,callMain,UTF8ToString -lidbfs.js \
              --embed-file psycho-defaults.ini@/defaults/POSTAL.INI \
              --embed-file web/brand@/psycho-brand \
-             --shell-file web/shell.html --post-js web/psycho-extras.js --post-js web/psycho-hd.js --post-js web/psycho-3d.js
+             --shell-file web/shell.html --post-js web/psycho-extras.js --post-js web/psycho-hd.js --post-js web/psycho-3d.js --post-js web/psycho-coop.js
   CLIENTEXE := $(BINDIR)/psycho.html
 else ifeq ($(PANDORA),1)
   macosx := false
@@ -158,6 +158,8 @@ SRCS := \
 	organ.cpp \
 	Personatorium.cpp \
 	ProtoBSDIP.cpp \
+	ProtoWeb.cpp \
+	WebCoop.cpp \
 	realm.cpp \
 	scene.cpp \
 	webchars.cpp \
@@ -394,7 +396,7 @@ ifeq ($(EMSCRIPTEN),1)
 	cp web/touch.js web/three.module.min.js $(BINDIR)/
 
 # Relink (and recopy the page script) when the web page changes.
-$(CLIENTEXE): web/shell.html web/touch.js web/psycho-extras.js web/psycho-hd.js web/psycho-3d.js web/three.module.min.js $(wildcard web/brand/*/*)
+$(CLIENTEXE): web/shell.html web/touch.js web/psycho-extras.js web/psycho-hd.js web/psycho-3d.js web/psycho-coop.js web/three.module.min.js $(wildcard web/brand/*/*)
 endif
 
 $(BINDIR) :
