@@ -6,6 +6,9 @@
 #   PSYCHO_HD_URL  defaults to postal-hd.tar next to PSYCHO_DATA_URL;
 #                  uses the same PSYCHO_DATA_REGION / KEY_ID / SECRET.
 OUT=/usr/share/nginx/html/data/hd
+# The image ships Psycho's own original data (built by tools/forge in the
+# Dockerfile). Only PSYCHO_DATA_SOURCE=private swaps in a private pack.
+[ "$PSYCHO_DATA_SOURCE" = "private" ] || { echo "psycho: serving the original Psycho data"; exit 0; }
 [ -n "$PSYCHO_DATA_URL$PSYCHO_HD_URL" ] || exit 0
 URL=${PSYCHO_HD_URL:-$(dirname "$PSYCHO_DATA_URL")/postal-hd.tar}
 TMP=/tmp/psycho-hd.tar

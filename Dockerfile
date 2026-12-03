@@ -1,6 +1,21 @@
 # Psycho: build the WebAssembly version and serve it as a static site.
 # Used by the Coolify deployment of psycho.kriogenx.com.
 
+# Psycho's own game data, generated from code by tools/forge (native tool).
+FROM python:3.12-slim-bookworm AS forge
+RUN apt-get update && apt-get install -y --no-install-recommends g++ make libsdl2-dev \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir numpy pillow
+WORKDIR /src
+COPY . .
+RUN make forge -j"$(nproc)" \
+ && python3 tools/forge/build.py --out /data \
+ && mkdir -p /out \
+ && tar -czf /out/psycho-original.tar.gz -C /data . \
+ && SIZE=$(wc -c < /out/psycho-original.tar.gz | tr -d ' ') \
+ && SUM=$(sha256sum /out/psycho-original.tar.gz | cut -c1-16) \
+ && printf '{"file":"psycho-original.tar.gz","size":%s,"version":"%s"}\n' "$SIZE" "$SUM" > /out/manifest.json
+
 FROM emscripten/emsdk:7.0.1 AS build
 WORKDIR /src
 # Fetch and build Emscripten's SDL2 port once, before the parallel make.
@@ -16,4 +31,5 @@ FROM nginx:1.27-alpine
 COPY web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY web/entrypoint.d/ /docker-entrypoint.d/
 COPY --from=build /out/ /usr/share/nginx/html/
+COPY --from=forge /out/ /usr/share/nginx/html/data/
 EXPOSE 80

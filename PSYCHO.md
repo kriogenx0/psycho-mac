@@ -32,15 +32,18 @@ Psycho is a top-down action game that runs in the browser
 
 ## Game data
 
-This repo contains no data from the original game, and that data must not be committed here.
+Psycho plays only its own original data, generated from code in
+`tools/forge/` (see its README): fonts, title screens, menus, a neighborhood
+map (Maple Court), 3D characters and weapons, effects and enemy AI.
+`make forge && python3 tools/forge/build.py --out data` builds it. Sounds,
+music and more levels are still to come.
 
-Psycho has its own original data, generated from code in `tools/forge/` (see
-its README): fonts, title screens, a neighborhood map (Maple Court), 3D
-characters and weapons, effects and enemy AI. `make forge && python3
-tools/forge/build.py --out data` builds it. Sounds and music are still to come.
-
-The browser build can still load other game files through its "load your
-game files" screen.
+- The `Dockerfile` builds it in its `forge` stage and serves it as
+  `data/psycho-original.tar.gz` with `data/manifest.json`; the page unpacks
+  it into browser storage. A new pack version clears the old files first.
+- Nothing from the original 1997 game is loaded. The old private pack in
+  Spaces is only used if Coolify sets `PSYCHO_DATA_SOURCE=private`
+  (`web/entrypoint.d/`). Never commit third-party game data here.
 
 ## Building
 

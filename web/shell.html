@@ -308,7 +308,12 @@
       var marker = GAME + '/.psycho-pack';
       if (haveGame() && exists(marker) && FS.readFile(marker, { encoding: 'utf8' }) === m.version) return;
       $('need').style.display = 'none';
-      return askToDownload(m).then(function () { return fetch('data/' + m.file); }).then(function (r) {
+      return askToDownload(m).then(function () {
+        // A new pack replaces the old one completely, so no files from a
+        // previous pack are left behind. Saved games live elsewhere.
+        if (exists(GAME)) rmrf(GAME);
+        return fetch('data/' + m.file);
+      }).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         var bar = $('bar'); bar.style.display = 'block'; bar.value = 0;
         status('Downloading game data…');
@@ -457,9 +462,20 @@
     rmrf(GAME); sync(false).then(showState);
   });
 
+  // Psycho's data is loose files, which the engine only finds with
+  // NoSakDir set. Settings saved from an older data pack may lack it.
+  function ensureNoSakDir(p) {
+    if (!exists(p)) return;
+    var ini = FS.readFile(p, { encoding: 'utf8' });
+    if (/^\s*NoSakDir\s*=/mi.test(ini) || !/^\[Paths\]/mi.test(ini)) return;
+    FS.writeFile(p, ini.replace(/^\[Paths\][^\n]*\n/mi, function (h) { return h + 'NoSakDir = .\n'; }));
+  }
+
   $('play').addEventListener('click', function () {
     if (!exists(GAME + '/POSTAL.INI') && exists('/defaults/POSTAL.INI'))
       FS.writeFile(GAME + '/POSTAL.INI', FS.readFile('/defaults/POSTAL.INI'));
+    ensureNoSakDir(GAME + '/POSTAL.INI');
+    ensureNoSakDir('/home/web_user/.local/share/PostalPlus/POSTAL.INI');
     $('loader').style.display = 'none';
     $('stage').style.display = 'block';
     playing = true;
