@@ -9,7 +9,7 @@ from common import FONT_BOLD_CANDIDATES, FONT_CONDENSED_CANDIDATES, find_font, f
 FONTS = {
     # path: (font candidates, horizontal squeeze, cell heights)
     "res/fonts/system1.fnt": (FONT_BOLD_CANDIDATES, 1.0, [8, 10, 12, 15, 19, 22, 25, 30, 36, 48]),
-    "res/fonts/smash.fnt": (FONT_CONDENSED_CANDIDATES, 0.8, [8, 10, 12, 15, 19, 22, 25, 30, 36, 44, 48, 56]),
+    "res/fonts/smash.fnt": (FONT_CONDENSED_CANDIDATES, 0.8, [8, 10, 11, 12, 15, 19, 22, 25, 30, 36, 44, 48, 56]),
     "res/fonts/smsmash.fnt": (FONT_CONDENSED_CANDIDATES, 0.8, [8, 10, 12, 15]),
 }
 

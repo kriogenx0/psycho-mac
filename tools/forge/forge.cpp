@@ -333,6 +333,7 @@ static const Command s_acmds[] =
 	{ "spry",   CmdSpry },
 	{ "img",    CmdImg },
 	{ "aan",    CmdAan },
+	{ "gui",    CmdGui },
 	{ "anim",   CmdAnim },
 	{ "tex",    CmdTex },
 	{ "realm",  CmdRealm },

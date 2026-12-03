@@ -16,9 +16,8 @@ Needs `libsdl2-dev`, Python 3, NumPy and Pillow.
 `data/` is a complete game folder of loose files. `POSTAL.INI` in it sets
 `NoSakDir = .`, so the engine reads loose files instead of `.sak` archives.
 
-Play a level straight from boot (skips the menus, which are not generated yet):
-
-    cd data && ../bin/postal1-x86_64 -level res/levels/single/maple.rlm
+Run the game from the data folder (`cd data && ../bin/postal1-x86_64`), or
+start a level straight from boot with `-level res/levels/single/maple.rlm`.
 
 ## How it is put together
 
@@ -27,6 +26,7 @@ Play a level straight from boot (skips the menus, which are not generated yet):
 | ini | `ini.py` | `POSTAL.INI`, empty `res/res.sak` |
 | fonts | `fonts.py` | `res/fonts/*.fnt` from the vendored DejaVu font (`fontsrc/`) |
 | titles | `titles.py` | title cards and loading-screen backgrounds |
+| menus | `menus.py`, `gui.cpp` | menu backgrounds, bullet, sliders, check boxes and text fields (`menu/*.gui`) |
 | hoods | `hoods.py`, `maps.py`, `palette.py` | 2D background, layer sprites, `.mp1` terrain and `.mp2` layer maps, light tables, transparency tables |
 | models | `models.py`, `humans.py`, `props.py`, `rig.py` | low-poly 3D characters (all person types and skins), weapons, pickups, projectiles |
 | sprites | `sprites.py` | explosions, fire, smoke, blood, shadows, editor icons |
@@ -47,9 +47,11 @@ Play a level straight from boot (skips the menus, which are not generated yet):
 
 `PSYCHO_SCREENSHOT=<dir>` makes the engine write every Nth frame
 (`PSYCHO_SCREENSHOT_EVERY`, default 60) as a `.ppm`, which works with
-`SDL_VIDEODRIVER=dummy` for headless checks.
+`SDL_VIDEODRIVER=dummy` for headless checks. `PSYCHO_INPUT="1700:Return,1750:Down"`
+presses keys at given frame numbers, which is enough to drive the menus.
 
 ## Not generated yet
 
-Menus, sounds and music (the game runs silently), the level editor's GUI
-files, and the ostrich, band and other special enemies.
+Sounds and music (the game runs silently), the level editor's GUI files,
+and the ostrich, band and other special enemies. The bonus and extra level
+menus are empty until there are more levels.

@@ -22,6 +22,7 @@ int LoadBmp(RImage* pim, const char* pszPath);
 int CmdAnim(int argc, char** argv);
 int CmdRealm(int argc, char** argv);
 int CmdTex(int argc, char** argv);
+int CmdGui(int argc, char** argv);
 int CmdPersons(int argc, char** argv);
 
 #endif

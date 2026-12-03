@@ -185,7 +185,7 @@ def build_realm(out, plan, ids):
     for i, (ex, ey) in enumerate(plan["enemies"]):
         ex, ey = nearest_walkable(terrain, ex, ey)
         who, weapon, logic = ROSTER[i % len(ROSTER)]
-        hostiles += logic == "hostile"
+        pass
         lines.append("person %d %.1f %.1f %.1f res/logics/%s.lgk %d" % (
             PERSON[who], ex, z_of(ey), facing((ex, ey), (px, py)), logic, ids[weapon]))
     for (x, y), item, amount in plan.get("pickups", []):
@@ -194,7 +194,7 @@ def build_realm(out, plan, ids):
     for (x, y) in plan.get("barrels", []):
         x, y = nearest_walkable(terrain, x, y)
         lines.append("barrel %.1f %.1f" % (x, z_of(y)))
-    lines.append("goal %d 0" % hostiles)
+    lines.append("goal 0 %d" % plan.get("kill_percent", 80))
     spec = out.tmppath("realms/%s.txt" % plan["name"])
     os.makedirs(os.path.dirname(spec), exist_ok=True)
     with open(spec, "w") as f:

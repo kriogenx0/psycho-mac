@@ -116,21 +116,24 @@ def save_bmp_cutscene(im_rgb, path):
 
 
 def cutscene(seed, base, splat):
-    im = _noise_bg(seed, base, 10)
+    """Loading screen: dark and quiet in the middle so the level title and
+    briefing (drawn in red by the engine) stay readable."""
+    im = _noise_bg(seed, base, 8)
     im = im.filter(ImageFilter.GaussianBlur(3))
     rnd = random.Random(seed)
-    for k in range(5):
-        _splatter(im, seed + k, splat, count=40, cx=rnd.randint(60, W - 60), cy=rnd.randint(60, H - 60), spread=200)
     d = ImageDraw.Draw(im)
-    for k in range(9):
+    for k in range(7):
         y = rnd.randint(0, H)
-        d.line((0, y, W, y + rnd.randint(-80, 80)), fill=tuple(int(c * 0.6) for c in base), width=rnd.randint(1, 4))
-    return im.filter(ImageFilter.GaussianBlur(0.8))
+        d.line((0, y, W, y + rnd.randint(-60, 60)), fill=tuple(int(c * 0.75) for c in base), width=rnd.randint(1, 3))
+    # Splatter only in the bottom corners, away from the text.
+    _splatter(im, seed, splat, count=45, cx=70, cy=H - 50, spread=150)
+    _splatter(im, seed + 1, splat, count=35, cx=W - 60, cy=H - 70, spread=130)
+    return im.filter(ImageFilter.GaussianBlur(0.6))
 
 
 def build(out):
-    save_bmp_cutscene(cutscene(41, (58, 54, 64), (110, 20, 24)), out.path("res/cutscene/abstract.bmp"))
-    save_bmp_cutscene(cutscene(42, (46, 66, 50), (120, 24, 20)), out.path("res/cutscene/maple.bmp"))
+    save_bmp_cutscene(cutscene(41, (34, 32, 38), (96, 16, 20)), out.path("res/cutscene/abstract.bmp"))
+    save_bmp_cutscene(cutscene(42, (28, 38, 30), (96, 16, 20)), out.path("res/cutscene/maple.bmp"))
     save_bmp_adaptive(rating_card(), out.path("title/rating.bmp"))
     save_bmp_adaptive(studio_logo(), out.path("title/logo2.bmp"))
     save_bmp_adaptive(logo_title(), out.path("title/postal.bmp"))

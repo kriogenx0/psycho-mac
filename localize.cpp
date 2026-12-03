@@ -621,10 +621,10 @@ extern char g_pszPlayOneRealmOnlyMessage[]	=
 		extern char g_pszStartSinglePlayerMenu_AddOn[]		= "SPECIAL DELIVERY LEVELS";
 	#elif TARGET == POSTAL_2015
 		extern char g_pszStartSinglePlayerMenu_NewCampaign[]	= "NEW CAMPAIGN";
-		extern char g_pszStartSinglePlayerMenu_New[]		= "POSTAL";
-		extern char g_pszStartSinglePlayerMenu_AddOn[]		= "SPECIAL DELIVERY";
-		extern char g_pszStartSinglePlayerMenu_AddOn2[]		= "SUPER POSTAL";
-		extern char g_pszStartSinglePlayerMenu_AllLevels[]	= "EXCESS POSTAGE (ALL LEVELS)";
+		extern char g_pszStartSinglePlayerMenu_New[]		= "PSYCHO";
+		extern char g_pszStartSinglePlayerMenu_AddOn[]		= "BONUS LEVELS";
+		extern char g_pszStartSinglePlayerMenu_AddOn2[]		= "EXTRA LEVELS";
+		extern char g_pszStartSinglePlayerMenu_AllLevels[]	= "ALL LEVELS";
 	#else
 		#error Strings must be customized for current TARGET
 	#endif

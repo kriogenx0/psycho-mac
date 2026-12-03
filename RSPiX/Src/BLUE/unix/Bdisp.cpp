@@ -873,6 +873,50 @@ extern void rspPresentFrame(void)
         }
     }
 
+    // Testing aid: PSYCHO_INPUT="<frame>:<key name>,..." presses keys at the
+    // given presented-frame numbers (released on the next frame), so menus
+    // and levels can be driven headlessly.  Key names are SDL's, e.g. Return.
+    {
+        static const char *script = SDL_getenv("PSYCHO_INPUT");
+        static int inputframe = 0;
+        static SDL_Keycode held = SDLK_UNKNOWN;
+        if (script)
+        {
+            if (held != SDLK_UNKNOWN)
+            {
+                SDL_Event e; SDL_zero(e);
+                e.type = SDL_KEYUP; e.key.state = SDL_RELEASED;
+                e.key.keysym.sym = held; e.key.keysym.scancode = SDL_GetScancodeFromKey(held);
+                SDL_PushEvent(&e);
+                held = SDLK_UNKNOWN;
+            }
+            const char *p = script;
+            while (*p)
+            {
+                int frame = SDL_atoi(p);
+                const char *colon = SDL_strchr(p, ':');
+                if (!colon) break;
+                const char *end = SDL_strchr(colon, ',');
+                char name[64];
+                size_t len = end ? (size_t)(end - colon - 1) : SDL_strlen(colon + 1);
+                if (len >= sizeof (name)) len = sizeof (name) - 1;
+                SDL_memcpy(name, colon + 1, len); name[len] = '\0';
+                if (frame == inputframe)
+                {
+                    SDL_Event e; SDL_zero(e);
+                    e.type = SDL_KEYDOWN; e.key.state = SDL_PRESSED;
+                    e.key.keysym.sym = SDL_GetKeyFromName(name);
+                    e.key.keysym.scancode = SDL_GetScancodeFromKey(e.key.keysym.sym);
+                    SDL_PushEvent(&e);
+                    held = e.key.keysym.sym;
+                }
+                if (!end) break;
+                p = end + 1;
+            }
+            inputframe++;
+        }
+    }
+
     SDL_UpdateTexture(sdlTexture, NULL, TexturePointer, FramebufferWidth * 4);
     SDL_RenderClear(sdlRenderer);
     SDL_RenderCopy(sdlRenderer, sdlTexture, NULL, NULL);

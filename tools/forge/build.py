@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import common  # noqa: E402
 
-STEPS = ["ini", "fonts", "titles", "hoods", "models", "sprites", "sounds", "realms"]
+STEPS = ["ini", "fonts", "titles", "menus", "hoods", "models", "sprites", "sounds", "realms"]
 
 
 def main():

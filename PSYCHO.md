@@ -15,9 +15,7 @@ This repo contains no data from the original game, and that data must not be com
 Psycho has its own original data, generated from code in `tools/forge/` (see
 its README): fonts, title screens, a neighborhood map (Maple Court), 3D
 characters and weapons, effects and enemy AI. `make forge && python3
-tools/forge/build.py --out data` builds it. Menus, sounds and music are still
-to come, so for now start the level directly with `-level
-res/levels/single/maple.rlm`.
+tools/forge/build.py --out data` builds it. Sounds and music are still to come.
 
 The browser build can still load other game files through its "load your
 game files" screen.
