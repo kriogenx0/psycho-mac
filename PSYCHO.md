@@ -32,8 +32,18 @@ same build and serves it with nginx; that is how psycho.kriogenx.com is deployed
   `emscripten_sleep()` once per frame to hand control back to the browser, and
   `rspGetMilliseconds()` (Btime.cpp) yields if the engine has gone 30 ms
   without one, which covers the busy-wait loops in fades and sound waits.
-- The window is a fixed 640x480 canvas, scaled by the page. Fullscreen is a
-  button on the page.
+- Display: the engine always draws 480 lines; its width follows the
+  "Screen shape" setting on the page (Auto matches the screen, so 16:9 is
+  852x480 and 21:9 is 1120x480, showing more of each level). The page sets
+  `Module.psychoGameWidth` before `main()`, and `SetupVideo()` (main.cpp)
+  uses it as `wideScreenWidth`, the engine's own widescreen support.
+- Scaling: the page sets `Module.psychoRenderScale` and `Module.psychoFilter`,
+  which `rspPresentFrame()` (Bdisp.cpp) applies every frame. Sharp (default)
+  upscales by a whole number with nearest neighbour on the GPU, then the
+  browser shrinks it slightly to fit ("sharp bilinear"). Pixelated keeps hard
+  edges; Smooth is plain bilinear. `rspGetMouse()` reports game pixels.
+- The game fills the browser window; Fullscreen and Display are buttons in
+  the top right corner. Display settings are saved in localStorage.
 - `web/shell.html` is the page. It mounts IDBFS at `/game` (game data) and
   `/home/web_user` (settings and saved games), asks for the game folder once,
   copies it into browser storage, then runs `main()` from `/game`.
