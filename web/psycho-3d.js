@@ -372,6 +372,111 @@
     return g;
   }
 
+  // ---- Level shapes ------------------------------------------------------
+  // Psycho's own maps come with a plan of their shapes (tools/forge writes
+  // <hood>.3d.json next to the level art). Trees get a trunk and a round
+  // crown and houses a pitched roof, instead of what the height map alone
+  // gives. Levels without a plan use the height map only.
+  function readScenePlan(L) {
+    var n = L.name, lo = n.toLowerCase();
+    var names = [n, lo, 'hoods/' + lo + '/' + lo, 'res/hoods/' + lo].map(function (b) { return b + '.3d.json'; });
+    for (var i = 0; i < names.length; i++) {
+      try { return JSON.parse(FS.readFile(names[i], { encoding: 'utf8' })); } catch (e) {}
+    }
+    return null;
+  }
+  function pxToY(L, hpx) { return heightOf(L, Math.round(hpx / 4)); }
+
+  // Trunks are thin solid posts in the height map: the 3D trees replace them.
+  function flattenForPlan(L, plan) {
+    var st = L.step;
+    (plan.trees || []).forEach(function (t) {
+      var x = t.pos[0], y = t.pos[1] - 2, rx = 6 + st, ry = 4 + st;
+      for (var j = Math.max(0, Math.floor((y - ry) / st)); j <= Math.min(L.gh - 1, Math.floor((y + ry) / st)); j++)
+        for (var i = Math.max(0, Math.floor((x - rx) / st)); i <= Math.min(L.gw - 1, Math.floor((x + rx) / st)); i++) {
+          var cx = (i + 0.5) * st - x, cy = (j + 0.5) * st - y;
+          if (cx * cx / (rx * rx) + cy * cy / (ry * ry) <= 1) L.cells[j * L.gw + i] &= 0xff00;
+        }
+    });
+  }
+
+  function buildPlanShapes(L, plan, mat) {
+    console.log('psycho 3d: shapes for ' + L.name + ': ' + (plan.trees || []).length + ' trees, ' + (plan.buildings || []).length + ' buildings');
+    var group = new THREE.Group(), s = L.sin, c = L.cos;
+    var W = L.bgW || L.gw * L.step, H = L.bgH || L.gh * L.step;
+    // Texture a geometry from the art the original camera saw at each point
+    // (or at the point given by uvAt).
+    function paint(g, uvAt) {
+      var p = g.attributes.position, uv = new Float32Array(p.count * 2), v = new THREE.Vector3();
+      for (var i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        var q = uvAt ? uvAt(v) : v;
+        uv[i * 2] = q.x / W; uv[i * 2 + 1] = (q.z * s - c * q.y) / H;
+      }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      return g;
+    }
+    function add(g) {
+      var m = new THREE.Mesh(g, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      group.add(m);
+    }
+
+    (plan.trees || []).forEach(function (t) {
+      var x = t.pos[0], z = t.pos[1] / s, r = t.r || 26, trunk = t.trunk || 22;
+      var tY = pxToY(L, trunk) || trunk;
+      var tg = new THREE.CylinderGeometry(2.5, 3.5, tY + 6, 7);
+      tg.translate(x, (tY + 6) / 2, z);
+      add(paint(tg));
+      // The crown: the same four blobs the art paints, as lumpy spheres.
+      var cY = pxToY(L, trunk + 0.7 * r) || (trunk + 0.7 * r);
+      [[0, 0, 1.0], [-0.45, 0.25, 0.65], [0.45, 0.2, 0.7], [0.1, -0.4, 0.6]].forEach(function (b) {
+        var rad = r * b[2];
+        var g = new THREE.IcosahedronGeometry(rad, 2);
+        var pa = g.attributes.position;
+        for (var i = 0; i < pa.count; i++) {
+          var k = 1 + 0.08 * Math.sin(pa.getX(i) * 0.9 + pa.getY(i) * 1.3) * Math.cos(pa.getZ(i) * 1.1);
+          pa.setXYZ(i, pa.getX(i) * k, pa.getY(i) * k * 0.9, pa.getZ(i) * k);
+        }
+        // Screen offsets in the art: up the screen is partly height, partly north.
+        g.translate(x + b[0] * r, cY - b[1] * r * 0.5, z + b[1] * r * 0.5 / s);
+        g.computeVertexNormals();
+        add(paint(g));
+      });
+    });
+
+    (plan.buildings || []).forEach(function (b) {
+      if (b.flat) return;
+      var x0 = b.rect[0] - 3, x1 = b.rect[2] + 3, z0 = b.rect[1] / s - 3, z1 = b.rect[3] / s + 3;
+      var yw = pxToY(L, b.height), zm = (z0 + z1) / 2, rise = Math.min(46, 0.4 * (z1 - z0));
+      var yr = yw + rise;
+      var pts = [
+        // South and north slopes.
+        [x0, yw, z1], [x1, yw, z1], [x1, yr, zm], [x0, yw, z1], [x1, yr, zm], [x0, yr, zm],
+        [x1, yw, z0], [x0, yw, z0], [x0, yr, zm], [x1, yw, z0], [x0, yr, zm], [x1, yr, zm],
+        // Gable ends.
+        [x0, yw, z0], [x0, yw, z1], [x0, yr, zm],
+        [x1, yw, z1], [x1, yw, z0], [x1, yr, zm]
+      ];
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([].concat.apply([], pts), 3));
+      g.computeVertexNormals();
+      // Slopes show the painted roof where the flat roof was drawn; gable
+      // ends take the colour of the top of the front wall.
+      var zIn0 = b.rect[1] / s, zIn1 = b.rect[3] / s;
+      add(paint(g, function (v) {
+        if (Math.abs(v.x - x0) < 0.01 || Math.abs(v.x - x1) < 0.01) {
+          if (v.y > yw + 0.01 || (Math.abs(v.z - zm) > 0.01 && (Math.abs(v.z - z0) < 0.01 || Math.abs(v.z - z1) < 0.01))) {
+            var inside = Math.abs(v.x - x0) < 0.01 ? b.rect[0] + 6 : b.rect[2] - 6;
+            if (Math.abs(v.z - zm) < 0.01 || v.y > yw + 0.01) return { x: inside, y: yw * 0.8, z: zIn1 };
+          }
+        }
+        return { x: Math.min(Math.max(v.x, b.rect[0]), b.rect[2]), y: yw, z: Math.min(Math.max(v.z, zIn0), zIn1) };
+      }));
+    });
+    return group;
+  }
+
   function engineTexture(L) {
     if (!L.bg || !refPal) return null;
     var data = new Uint8Array(L.bgW * L.bgH * 4), src = HEAPU8;
@@ -412,7 +517,10 @@
       terrain = null;
     }
     var mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    var plan = readScenePlan(L);
+    if (plan) flattenForPlan(L, plan);
     terrain = new THREE.Mesh(buildTerrainGeometry(L), mat);
+    if (plan) terrain.add(buildPlanShapes(L, plan, mat));
     terrain.receiveShadow = true;
     terrain.castShadow = true;
     scene.add(terrain);

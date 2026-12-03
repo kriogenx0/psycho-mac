@@ -18,6 +18,7 @@ For each hood this writes, under hoods/<name>/:
 Map layouts live in maps.py so realms.py can place things on the same plan.
 """
 
+import json
 import math
 import os
 import random
@@ -465,6 +466,8 @@ def build_hood(out, plan):
     write_u16_raw(raw, c.layers.flatten().tolist())
     forge("grid", out.path(base + ".mp2"), raw, W, H, 16)
 
+    write_scene_3d(out.path(base + ".3d.json"), plan)
+
     write_xray_mask(out.path(base + ".xraymask.bmp"))
     forge("malpha", out.path(base + ".transparency.multialpha"), out.path(base + ".bmp"))
     write_light_tables(out, base)
@@ -474,6 +477,28 @@ def build_hood(out, plan):
     prev = Image.open(out.path(base + ".bmp")).convert("RGB")
     prev.thumbnail((640, 640))
     prev.save(out.tmppath("preview/%s.png" % name))
+
+
+def write_scene_3d(path, plan):
+    """The level's shapes for the browser's 3D view (web/psycho-3d.js).
+
+    The 3D view builds every level from its height map and art; with this
+    plan it can also give our own maps their real shapes (round trees,
+    pitched roofs). Background pixels, as in maps.py.
+    """
+    scene = {
+        "version": 1,
+        "buildings": [{"rect": b["rect"], "height": b["height"], "flat": bool(b.get("flat"))}
+                      for b in plan.get("buildings", [])],
+        "trees": [{"pos": t["pos"], "r": t.get("r", 26), "trunk": t.get("trunk", 22)}
+                  for t in plan.get("trees", [])],
+        "hedges": [{"rect": h["rect"], "height": h.get("height", 16)} for h in plan.get("hedges", [])],
+        "fences": [{"rect": f["rect"], "height": f.get("height", 20)} for f in plan.get("fences", [])],
+        "cars": [{"pos": c["pos"], "size": c.get("size", (70, 34)), "height": 20} for c in plan.get("cars", [])],
+        "lights": [{"pos": l["pos"]} for l in plan.get("lights", [])],
+    }
+    with open(path, "w") as f:
+        json.dump(scene, f, separators=(",", ":"))
 
 
 def build(out):

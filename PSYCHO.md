@@ -176,6 +176,12 @@ engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
   takes the ground just north of it, mirrored; north-facing walls repeat the
   block's south front (found per cell by walking south to where the height
   drops); east and west walls continue that front round the corner.
+- Psycho's own maps carry a shape plan: `tools/forge` writes
+  `<hood>.3d.json` (buildings, trees, hedges, fences, cars, lamps) next to
+  the level art. When it is there, the 3D view gives trees a trunk and a
+  round crown and houses a pitched roof (flat-roofed shops stay flat),
+  textured from the same art. Levels without a plan use the height map only,
+  so any level still works.
 - three.js (`web/three.module.min.js`, r170, MIT) draws it into `#canvas3d`,
   placed over the part of the screen where the level is shown, so the HUD
   stays 2D. A sun casts soft shadows from buildings and people. Palette fades
