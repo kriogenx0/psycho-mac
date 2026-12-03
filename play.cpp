@@ -5758,11 +5758,16 @@ extern int16_t Play_InitLevelSelectMenu(	// Returns 0 on success.
 		{
 		
 		// Set text describing level of this menu item.
+		tempFile[0] = '\0';
+		tempText[0] = '\0';
 		Play_GetRealmInfo(false, false, false, 3, sInputIndex, 1, tempFile, 256, tempText, 256);
 		memset(levelNames[sInputIndex], '\0', sizeof(levelNames[sInputIndex]));
-		strcpy(levelNames[sInputIndex], tempText);
-		// Enable item if the level is unlocked.
-		pmenu->ami[sInputIndex].sEnabled	= (g_GameSettings.m_ulUnlockedLevels & (1 << sInputIndex)) ? TRUE : FALSE;
+		// Psycho: a data set may have fewer levels than the original game, so
+		// leave slots without a level blank and disabled.
+		if (tempFile[0] != '\0')
+			strcpy(levelNames[sInputIndex], tempText);
+		// Enable item if the level exists and is unlocked.
+		pmenu->ami[sInputIndex].sEnabled	= (tempFile[0] != '\0' && (g_GameSettings.m_ulUnlockedLevels & (1 << sInputIndex))) ? TRUE : FALSE;
 		}
 
 	return sRes;

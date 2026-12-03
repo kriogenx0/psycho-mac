@@ -106,6 +106,19 @@ extern void rspGetMouse(
         x = 320 + dx;
         y = 240 + dy;
     }
+    // Otherwise the canvas backing store can be a multiple of the game
+    // resolution (see Bdisp.cpp), so report game pixels, like mouse events do.
+    else
+    {
+        SDL_Renderer *r = sdlWindow ? SDL_GetRenderer(sdlWindow) : NULL;
+        if (r)
+        {
+            float lx, ly;
+            SDL_RenderWindowToLogical(r, x, y, &lx, &ly);
+            x = (int)lx;
+            y = (int)ly;
+        }
+    }
 #endif
     SET(psX, x);
     SET(psY, y);
@@ -274,6 +287,16 @@ extern void rspSetMouse(
         {
             SDL_GetRelativeMouseState(NULL, NULL);
             return;
+        }
+        {
+            SDL_Renderer *r = sdlWindow ? SDL_GetRenderer(sdlWindow) : NULL;
+            if (r)
+            {
+                int wx, wy;
+                SDL_RenderLogicalToWindow(r, (float)sX, (float)sY, &wx, &wy);
+                SDL_WarpMouseInWindow(sdlWindow, wx, wy);
+                return;
+            }
         }
 #endif
         SDL_WarpMouseInWindow(sdlWindow, sX, sY);

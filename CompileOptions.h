@@ -334,7 +334,7 @@
 		// Prior to this point, all targets used the same name, so for
 		// consistency sake, let's leave it that way.
 		#define APP_NAME				"Postal"
-		#define MAIN_MENU_TITLE		"POSTAL"
+		#define MAIN_MENU_TITLE		"PSYCHO"
 	#endif
 
 #endif

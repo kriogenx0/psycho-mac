@@ -9,7 +9,7 @@ COPY . .
 RUN make EMSCRIPTEN=1 -j"$(nproc)" \
  && mkdir -p /out \
  && cp bin-web/psycho.html /out/index.html \
- && cp bin-web/psycho.js bin-web/psycho.wasm /out/ \
+ && cp bin-web/psycho.js bin-web/psycho.wasm bin-web/touch.js /out/ \
  && if [ -f bin-web/psycho.data ]; then cp bin-web/psycho.data /out/; fi
 
 FROM nginx:1.27-alpine

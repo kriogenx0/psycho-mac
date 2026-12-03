@@ -10,7 +10,15 @@ A browser port of Postal (1997, Running With Scissors), built from the official 
 
 ## Game data
 
-This repo contains the engine only, with no maps, sprites, sounds or music. The game data comes from the freeware release (2019) and must not be committed here. The browser build will load it through a "load your game files" screen.
+This repo contains no data from the original game, and that data must not be committed here.
+
+Psycho has its own original data, generated from code in `tools/forge/` (see
+its README): fonts, title screens, a neighborhood map (Maple Court), 3D
+characters and weapons, effects and enemy AI. `make forge && python3
+tools/forge/build.py --out data` builds it. Sounds and music are still to come.
+
+The browser build can still load other game files through its "load your
+game files" screen.
 
 ## Building
 
@@ -32,13 +40,46 @@ same build and serves it with nginx; that is how psycho.kriogenx.com is deployed
   `emscripten_sleep()` once per frame to hand control back to the browser, and
   `rspGetMilliseconds()` (Btime.cpp) yields if the engine has gone 30 ms
   without one, which covers the busy-wait loops in fades and sound waits.
-- The window is a fixed 640x480 canvas, scaled by the page. Fullscreen is a
-  button on the page.
+- Display: the engine always draws 480 lines; its width follows the
+  "Screen shape" setting on the page (Auto matches the screen, so 16:9 is
+  852x480 and 21:9 is 1120x480, showing more of each level). The page sets
+  `Module.psychoGameWidth` before `main()`, and `SetupVideo()` (main.cpp)
+  uses it as `wideScreenWidth`, the engine's own widescreen support.
+- Scaling: the page sets `Module.psychoRenderScale` and `Module.psychoFilter`,
+  which `rspPresentFrame()` (Bdisp.cpp) applies every frame. Sharp (default)
+  upscales by a whole number with nearest neighbour on the GPU, then the
+  browser shrinks it slightly to fit ("sharp bilinear"). Pixelated keeps hard
+  edges; Smooth is plain bilinear. `rspGetMouse()` reports game pixels.
+- The game fills the browser window; Fullscreen and Display are buttons in
+  the top right corner. Display settings are saved in localStorage.
 - `web/shell.html` is the page. It mounts IDBFS at `/game` (game data) and
   `/home/web_user` (settings and saved games), asks for the game folder once,
   copies it into browser storage, then runs `main()` from `/game`.
 - `postal_plus.ini` is embedded at `/defaults/` and copied into `/game` if the
   player's folder has none.
+
+## Controls and saves in the browser
+
+- Mouse: aims at the cursor by default (UseNewMouse defaults to 1 on the web).
+  Classic steering (UseNewMouse = 0) uses pointer lock: input.cpp turns on SDL
+  relative mode and ignores motion until the lock has been active for 200 ms,
+  so the player can't spin before the first click.
+- Gamepads: browsers only reveal a pad after a button press, so
+  `rspUpdateJoy()` (Bjoy.cpp) opens newly connected controllers while polling.
+- `web/psycho-extras.js` is linked with `--post-js`, so it shares scope with the
+  Emscripten runtime. It adds Saves and Controls buttons to `#hud`:
+  - Controls edits `/game/POSTAL.INI` ([Keys], [Mouse], [Joystick], [Input])
+    and calls `psycho_reload_input()` to apply it to the running game.
+  - Saves (F8 quick save, F9 quick load, six slots) snapshot the whole wasm
+    memory between two frames, while the engine sleeps in `emscripten_sleep()`,
+    together with the stack pointer, `Asyncify.currData`, open FS streams and
+    the game clock. Restoring writes them back, then `psycho_after_restore()`
+    restarts SDL's clock, reopens audio and clears held keys. Snapshots go to
+    IndexedDB (`psycho-saves`), gzip-compressed (about 16 MB each).
+  - A snapshot only loads in the same build (SHA-256 of psycho.wasm) and the
+    same game width, and only if the SDL window objects sit at the same
+    addresses (`psycho_snapshot_key()`); otherwise the page says why.
+  - Opening either panel pauses the game by holding the engine's wake-up.
 
 ## Status
 

@@ -145,6 +145,10 @@
 #include "SDL.h"
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #if WITH_STEAMWORKS
 #ifdef WIN32
 #define WIN32_LEAN_AND_MEAN 1
@@ -186,6 +190,15 @@ static int16_t SetupVideo(					// Returns 0 on success.
 	wideScreenWidth = 850;
 #elif defined(PANDORA)
 	wideScreenWidth = 800;
+#elif defined(__EMSCRIPTEN__)
+	// Psycho: the page picks the aspect ratio (Auto follows the browser window).
+	// The engine always draws 480 lines; only the width changes. Keep it a
+	// multiple of 4 and between 4:3 (640) and a bit past 21:9 (1152).
+	wideScreenWidth = EM_ASM_INT({ return (Module.psychoGameWidth | 0) || 640; });
+	if (wideScreenWidth < 640) wideScreenWidth = 640;
+	if (wideScreenWidth > 1152) wideScreenWidth = 1152;
+	wideScreenWidth &= ~3;
+	TRACE("Psycho: game width %d\n", wideScreenWidth);
 #else
 	//wideScreenWidth = 640;
 

@@ -48,6 +48,42 @@ static int FramebufferHeight = 0;
 static Uint32 *TexturePointer = NULL;
 static Uint8 *PalettedTexturePointer = NULL;
 
+#ifdef __EMSCRIPTEN__
+// Psycho: the page decides how the game is drawn into the canvas.
+//  - Module.psychoRenderScale: whole-number multiple of the game resolution
+//    that the canvas backing store uses. The page picks it from the canvas's
+//    on-screen size and devicePixelRatio, so the frame is upscaled with
+//    nearest neighbour on the GPU and the browser only ever shrinks it a
+//    little ("sharp bilinear"): crisp pixels without uneven pixel widths.
+//  - Module.psychoFilter: 0 = nearest (sharp/pixel modes), 1 = linear (smooth).
+// Both are read every frame so the settings apply without a restart.
+static int WebRenderScale = 0;
+static int WebFilter = -1;
+
+static void WebApplyDisplaySettings(void)
+{
+    if (!sdlWindow || !sdlTexture) return;
+    int scale = EM_ASM_INT({ return Module.psychoRenderScale | 0; });
+    int filter = EM_ASM_INT({ return Module.psychoFilter | 0; });
+    if (scale < 1) scale = 1;
+    // Keep the backing store within what every WebGL implementation allows.
+    while (scale > 1 && (FramebufferWidth * scale > 4096 || FramebufferHeight * scale > 4096))
+        scale--;
+    if (scale != WebRenderScale)
+    {
+        WebRenderScale = scale;
+        SDL_SetWindowSize(sdlWindow, FramebufferWidth * scale, FramebufferHeight * scale);
+        SDL_RenderSetLogicalSize(sdlRenderer, FramebufferWidth, FramebufferHeight);
+        TRACE("Psycho: canvas %dx%d (x%d)\n", FramebufferWidth * scale, FramebufferHeight * scale, scale);
+    }
+    if (filter != WebFilter)
+    {
+        WebFilter = filter;
+        SDL_SetTextureScaleMode(sdlTexture, filter ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+    }
+}
+#endif
+
 typedef struct		// Stores information on usable video modes.
 	{
 	int16_t				sWidth;
@@ -684,12 +720,15 @@ extern int16_t rspSetVideoMode(	// Returns 0 if successfull, non-zero otherwise
 
         Uint32 flags = 0;
 #ifdef __EMSCRIPTEN__
-        // Psycho: in the browser we render into a fixed 640x480 canvas that the
-        // page scales with CSS. Fullscreen and mouse grab are requested by the page.
+        // Psycho: in the browser the window starts at the game resolution;
+        // WebApplyDisplaySettings() resizes the canvas backing store and the
+        // page scales it with CSS. Fullscreen and mouse grab are requested by the page.
         RequestedWidth = FramebufferWidth;
         RequestedHeight = FramebufferHeight;
-        // Mouse input is live (menus and, with --mousesteer, steering via
-        // pointer lock); the cursor itself is never grabbed or warped.
+        WebRenderScale = 0;
+        WebFilter = -1;
+        // Mouse input is live (menus, aiming, and steering via pointer
+        // lock); the cursor itself is never grabbed or warped.
         mouse_grabbed = true;
         if (0)
 #else
@@ -852,6 +891,78 @@ extern void rspPresentFrame(void)
             *dst = apeApp[*src].argb;
         }
 
+    // Testing aid: PSYCHO_SCREENSHOT=<dir> writes every Nth presented frame
+    // (PSYCHO_SCREENSHOT_EVERY, default 60) as <dir>/frameNNNNN.ppm.
+    {
+        static const char *shotdir = SDL_getenv("PSYCHO_SCREENSHOT");
+        static int shotevery = SDL_getenv("PSYCHO_SCREENSHOT_EVERY") ? SDL_atoi(SDL_getenv("PSYCHO_SCREENSHOT_EVERY")) : 60;
+        static int framecount = 0;
+        if (shotdir && shotevery > 0 && (framecount++ % shotevery) == 0)
+        {
+            char path[1024];
+            SDL_snprintf(path, sizeof (path), "%s/frame%05d.ppm", shotdir, framecount - 1);
+            FILE *fp = fopen(path, "wb");
+            if (fp)
+            {
+                fprintf(fp, "P6\n%d %d\n255\n", FramebufferWidth, FramebufferHeight);
+                for (int i = 0; i < FramebufferWidth * FramebufferHeight; i++)
+                {
+                    const Uint32 c = TexturePointer[i];
+                    const Uint8 rgb[3] = { (Uint8)(c >> 16), (Uint8)(c >> 8), (Uint8)c };
+                    fwrite(rgb, 1, 3, fp);
+                }
+                fclose(fp);
+            }
+        }
+    }
+
+    // Testing aid: PSYCHO_INPUT="<frame>:<key name>,..." presses keys at the
+    // given presented-frame numbers (released on the next frame), so menus
+    // and levels can be driven headlessly.  Key names are SDL's, e.g. Return.
+    {
+        static const char *script = SDL_getenv("PSYCHO_INPUT");
+        static int inputframe = 0;
+        static SDL_Keycode held = SDLK_UNKNOWN;
+        if (script)
+        {
+            if (held != SDLK_UNKNOWN)
+            {
+                SDL_Event e; SDL_zero(e);
+                e.type = SDL_KEYUP; e.key.state = SDL_RELEASED;
+                e.key.keysym.sym = held; e.key.keysym.scancode = SDL_GetScancodeFromKey(held);
+                SDL_PushEvent(&e);
+                held = SDLK_UNKNOWN;
+            }
+            const char *p = script;
+            while (*p)
+            {
+                int frame = SDL_atoi(p);
+                const char *colon = SDL_strchr(p, ':');
+                if (!colon) break;
+                const char *end = SDL_strchr(colon, ',');
+                char name[64];
+                size_t len = end ? (size_t)(end - colon - 1) : SDL_strlen(colon + 1);
+                if (len >= sizeof (name)) len = sizeof (name) - 1;
+                SDL_memcpy(name, colon + 1, len); name[len] = '\0';
+                if (frame == inputframe)
+                {
+                    SDL_Event e; SDL_zero(e);
+                    e.type = SDL_KEYDOWN; e.key.state = SDL_PRESSED;
+                    e.key.keysym.sym = SDL_GetKeyFromName(name);
+                    e.key.keysym.scancode = SDL_GetScancodeFromKey(e.key.keysym.sym);
+                    SDL_PushEvent(&e);
+                    held = e.key.keysym.sym;
+                }
+                if (!end) break;
+                p = end + 1;
+            }
+            inputframe++;
+        }
+    }
+
+#ifdef __EMSCRIPTEN__
+    WebApplyDisplaySettings();
+#endif
     SDL_UpdateTexture(sdlTexture, NULL, TexturePointer, FramebufferWidth * 4);
     SDL_RenderClear(sdlRenderer);
     SDL_RenderCopy(sdlRenderer, sdlTexture, NULL, NULL);
@@ -915,6 +1026,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE double psycho_snapshot_key(int i)
         case 5: return (double)FramebufferHeight;
         default: return -1;
     }
+}
+
+// After a snapshot restore the cached display settings describe the saving
+// session's canvas; forget them so the next frame applies this page's.
+extern void rspWebResetDisplayState(void)
+{
+    WebRenderScale = 0;
+    WebFilter = -1;
 }
 
 // Address of the ARGB copy of the last frame, for save thumbnails.

@@ -1407,6 +1407,25 @@ static int16_t GameCore(void)		// Returns 0 on success.
 
 	// Flag indicates whether or not menu is active
 	bool bMenuActive = false;
+
+	// Psycho: "-level <file.rlm>" boots straight into one realm, skipping the
+	// menus.  Used for testing levels and generated content.
+	bool bDirectLevel = false;
+	{
+	extern char **_argv;
+	extern int _argc;
+	const int iLevelArg = rspCommandLine("level");
+	if (iLevelArg > 0 && iLevelArg + 1 < _argc)
+		{
+		strncpy(m_szRealmFile, _argv[iLevelArg + 1], sizeof(m_szRealmFile) - 1);
+		m_szRealmFile[sizeof(m_szRealmFile) - 1] = 0;
+		m_sRealmNum = -1;
+		m_bJustOneRealm = true;
+		m_action = ACTION_PLAY_SINGLE;
+		bDirectLevel = true;
+		bMenuActive = true;	// Pretend, so the menu isn't started first.
+		}
+	}
 	ACTION	actionNext	= ACTION_NOTHING;	// Initialized for safety.
 
 	Menu*	pmenuStart	= NULL;				// Next menu to start if not NULL.
@@ -1510,9 +1529,12 @@ static int16_t GameCore(void)		// Returns 0 on success.
 // player, so we will take out some of the single player code so its not
 // easy to hack back in.
 #ifndef SPAWN
-					// End menu
-					StopMenu();
-					PalTranOff();
+					// End menu (a level started with -level never showed one)
+					if (!bDirectLevel)
+						{
+						StopMenu();
+						PalTranOff();
+						}
 					bMenuActive = false;
 
 					// Clear the game winning flag - play will set it before it returns
@@ -2239,6 +2261,10 @@ static int16_t GameCore(void)		// Returns 0 on success.
 					TRACE("GameCore(): Unrecognized action: %ld!\n", (int32_t)m_action);
 					break;
 				}
+
+			// Psycho: a level started from the command line ends the session.
+			if (bDirectLevel)
+				break;
 
 			// If this action lead to another action . . .
 			if (actionNext != ACTION_NOTHING)

@@ -63,6 +63,7 @@ static Uint32 MicrosecondsBase = 0;
 extern "C" void SDL_TicksInit(void);
 extern "C" void SDL_TicksQuit(void);
 extern void rspWebReopenAudio(void);
+extern void rspWebResetDisplayState(void);
 
 // Current game time in ms, for the page's snapshot code. Never yields.
 extern "C" EMSCRIPTEN_KEEPALIVE double psycho_game_ms(void)
@@ -83,6 +84,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE void psycho_after_restore(double dGameMs)
 
 	// The browser's audio node still points at this session's device.
 	rspWebReopenAudio();
+
+	// Re-apply this page's canvas size and scaling on the next frame.
+	rspWebResetDisplayState();
 
 	// Keys held when the snapshot was taken were released in another session.
 	SDL_ResetKeyboard();
