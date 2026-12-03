@@ -322,7 +322,7 @@
 #include "scene.h"
 #include "web3d.h"
 #include "game.h"
-#include "alphablitforpostal.h"
+#include "alphablitgame.h"
 #include "reality.h"
 #include "webchars.h"
 

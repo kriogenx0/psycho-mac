@@ -62,7 +62,7 @@
 <body>
 <div id="loader">
   <h1>Psycho</h1>
-  <p class="sub">A browser port of the 1997 isometric shooter, built from its GPL source.</p>
+  <p class="sub">A top-down rampage for the browser.</p>
   <div id="need">
     <p>This page has the engine only. To play, choose the folder of your copy of the free 2019 release of the original game (the folder that contains <code>res</code>).</p>
     <p>Your files stay in this browser. Nothing is uploaded.</p>
@@ -85,7 +85,7 @@
   <progress id="bar" max="1" value="0"></progress>
   <div id="status">Loading engine…</div>
   <div id="display"></div>
-  <small>Engine source: GPL-2.0. Not affiliated with the original publisher. <a href="https://github.com/kriogenx0/pyscho-mac">Source</a></small>
+  <small>Open source, GPL-2.0. <a href="https://github.com/kriogenx0/psycho-web">Source</a></small>
 </div>
 <div id="stage">
   <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
@@ -222,7 +222,7 @@
         : 'Classic: looks north like the original, tilted in 3D.';
       if (lastKey === 'art') hint = display.art === 'ai'
         ? 'AI enhanced: level backgrounds upscaled 2x with Real-ESRGAN. Effects and blood stay original.'
-        : 'Original: the 1997 level art.';
+        : 'Original: the unenhanced level art.';
       if (lastKey === 'chars') hint = display.chars === 'hd'
         ? 'HD: people and their weapons drawn from their 3D models at 3x resolution, so they stay sharp and detailed.'
         : 'Original: characters drawn at the game\'s 480 lines, like everything else.';

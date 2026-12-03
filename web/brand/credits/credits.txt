@@ -1,0 +1,23 @@
+color 244,size 48,
+color 245,ctab 320,`PSYCHO`;;skip 15,
+color 244,size 36,`Made by`;color 245,size 28,`Kriogenx`;
+skip 25,
+color 244,size 36,`Game Design`;color 245,size 28,`Alex`;
+skip 25,
+color 244,size 36,`Browser, 3D and HD Art`;color 245,size 28,`Kriogenx`;
+skip 25,
+color 244,size 36,`Original Maps and Menus`;color 245,size 28,`Psycho Forge`;
+skip 25,
+color 244,size 36,`Engine`;color 245,size 28,`Open source, GPL-2.0`;
+skip 125,color 245,size 48,
+`THE END`;
+skip 60,
+size 28,
+`The depictions in this game`;
+`are completely fictional.`;
+`Any similarities to actual`;
+`people or events`;
+`are entirely coincidental.`;
+skip 150,
+
+end

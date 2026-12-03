@@ -142,7 +142,7 @@ void rspTrace(char *frmt, ... )
 			fs	= fopen(RSP_TRACE_LOG_NAME, "wt");
 			if (fs)
 			{
-				fprintf(fs, "======== Postal Plus build %s %s ========\n", __DATE__, __TIME__);
+				fprintf(fs, "======== Psycho build %s %s ========\n", __DATE__, __TIME__);
 				time_t sysTime = time(NULL);
 				fprintf(fs, "Debug log file initialized: %s\n", ctime(&sysTime));
 			}

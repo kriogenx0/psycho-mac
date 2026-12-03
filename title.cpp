@@ -238,7 +238,7 @@ static char*	ms_apszFiles[]	=
 		"Title/distrib.bmp",
 	#endif
 	"Title/Logo2.bmp",
-	"Title/Postal.bmp"
+	"Title/psycho.bmp"
 	};				 
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -313,7 +313,7 @@ static int16_t DisplayImage(	// Returns nothing.
 	int16_t sResult;
 	
 	#ifdef KID_FRIENDLY_OPTION
-	if (g_GameSettings.m_sKidMode == TRUE && strcmp(pszImageFile, "Title/Postal.bmp") == 0)
+	if (g_GameSettings.m_sKidMode == TRUE && strcmp(pszImageFile, "Title/psycho.bmp") == 0)
 	{
 		sResult = rspGetResource(&g_resmgrShell, "res/unicorn/postal.bmp", &pimTitle);
 	} else {

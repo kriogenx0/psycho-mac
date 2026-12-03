@@ -74,6 +74,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 #include <float.h>
 #include <assert.h>
@@ -911,6 +912,31 @@ int16_t	RPrefs::GetIteratorToVariable(	// Returns 0 if successfull, non-zero oth
 	return m_sErrorStatus;
 	}
 
+
+////////////////////////////////////////////////////////////////////////////////
+// Psycho: replaces the original game's name with ours, in place and keeping
+// case ("Postal" and "Psycho" have the same length).
+////////////////////////////////////////////////////////////////////////////////
+void PsychoRename(char* psz)
+	{
+	static const char szFrom[] = "postal";
+	static const char szTo[] = "psycho";
+	for (char* p = psz; p && *p; p++)
+		{
+		int i;
+		for (i = 0; i < 6; i++)
+			if (p[i] == '\0' || tolower((unsigned char)p[i]) != szFrom[i])
+				break;
+		if (i == 6)
+			{
+			for (i = 0; i < 6; i++)
+				p[i] = isupper((unsigned char)p[i]) ? toupper(szTo[i]) : szTo[i];
+			p += 5;
+			}
+		}
+	}
+
+
 ////////////////////////////////////////////////////////////////////////////////
 //
 // Get the value associated with the specified entry in the specified section.
@@ -968,6 +994,11 @@ int16_t RPrefs::GetVal(							// Returns 0 if successfull, non-zero otherwise
 		}
 	else
 		TRACE("RPrefs::GetVal():RPrefs::Read() read failed: %s\n", strerror(errno));
+
+	// Psycho: level titles and briefings in game data packs may name the
+	// original game; show our name instead.
+	if (strcasecmp(pszVariable, "Title") == 0 || strcasecmp(pszVariable, "Text") == 0)
+		PsychoRename(pszValue);
 
 	return m_sErrorStatus;
 	}

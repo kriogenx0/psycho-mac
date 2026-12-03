@@ -1683,7 +1683,7 @@ extern void GameEdit(
 	#ifdef DISABLE_EDITOR_SAVE_AND_PLAY
 		rspMsgBox(
 			RSP_MB_ICN_INFO | RSP_MB_BUT_OK,
-			"Postal Editor",
+			"Psycho Editor",
 			"This is the same game editor we used to create the entire game.  "
 			"The only things that aren't working in it are the \"Save\" and "
 			"\"Play\" functions. We had to disable these for various reasons, "
@@ -3929,7 +3929,7 @@ static int16_t SaveRealmAs(
 	#ifdef DISABLE_EDITOR_SAVE_AND_PLAY
 		rspMsgBox(
 			RSP_MB_ICN_INFO | RSP_MB_BUT_OK,
-			"Postal Editor",
+			"Psycho Editor",
 			"Sorry, but the save feature is disabled.");
 		sResult = -1;
 	#else
@@ -4000,7 +4000,7 @@ static int16_t SaveRealm(			// Returns 0 on success.
 	#ifdef DISABLE_EDITOR_SAVE_AND_PLAY
 		rspMsgBox(
 			RSP_MB_ICN_INFO | RSP_MB_BUT_OK,
-			"Postal Editor",
+			"Psycho Editor",
 			"Sorry, but the save feature is disabled.");
 		sResult = -1;
 	#else
@@ -4059,7 +4059,7 @@ static void PlayRealm(
 	#ifdef DISABLE_EDITOR_SAVE_AND_PLAY
 		rspMsgBox(
 			RSP_MB_ICN_INFO | RSP_MB_BUT_OK,
-			"Postal Editor",
+			"Psycho Editor",
 			"Sorry, but the play feature is disabled.");
 	#else
 		// This is not returned by the function, but used internally
@@ -4737,7 +4737,7 @@ static void PlayRealm(
 			{
 			rspMsgBox(
 				RSP_MB_ICN_STOP | RSP_MB_BUT_OK,
-				"Postal Editor",
+				"Psycho Editor",
 				"An error has occurred that prevents this realm from being played.");
 			}
 

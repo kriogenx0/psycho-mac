@@ -1,12 +1,34 @@
 # Psycho
 
-A browser port of Postal (1997, Running With Scissors), built from the official GPL-2.0 source release.
+Psycho is a top-down action game that runs in the browser
+(psycho.kriogenx.com), with original maps, menus, characters and a 3D view.
 
 ## Source
 
-- Upstream: https://github.com/RWS-Studios/POSTAL-SourceCode (imported at commit `adb5a30`)
-- License: GPL-2.0 (see `LICENSE`). Keep upstream copyright notices intact.
-- "Postal" is a trademark of Running With Scissors; this port is named Psycho.
+- The engine is a fork of an open source 1997 game engine released under
+  GPL-2.0 (see `LICENSE`). Upstream: RWS-Studios/POSTAL-SourceCode at commit
+  `adb5a30`. The GPL requires keeping the copyright notices in source file
+  headers; everything players see is Psycho's own name and branding.
+
+## Branding
+
+- The window title, menus, dialogs, editor and logs say Psycho (`APP_NAME`
+  and `MAIN_MENU_TITLE` in `CompileOptions.h`, strings in `localize.cpp`).
+- `web/brand/` holds Psycho's own title cards (`title/rating.bmp`,
+  `title/logo2.bmp`, `title/psycho.bmp`, made by `tools/forge/titles.py`) and
+  `credits/credits.txt`. The browser build embeds it at `/psycho-brand/`, and
+  the resource manager (`RResMgr::GetInstance`, `g_szResOverrideDir`) loads a
+  file from there before the loaded game data's copy, so any data pack shows
+  Psycho's titles and credits. Natively, set `PSYCHO_BRAND_DIR=web/brand`.
+- Level titles and briefings read from data packs (`Title` and `Text` in
+  realm ini files) go through `PsychoRename()` (`WishPiX/Prefs/prefs.cpp`),
+  which swaps the original game's name for "Psycho".
+- Voice lines that say the original game's name play other lines
+  (`SampleMaster.h`).
+- Internal names that only the engine and data packs see are unchanged:
+  `POSTAL.INI`, the `PostalPlus` settings folder, `postal_plus_realms.ini`,
+  the `POSTAL_2015` build target and the `postal-*` pack names in Spaces.
+  Renaming them would orphan saved settings and games.
 
 ## Game data
 
@@ -24,7 +46,7 @@ game files" screen.
 
 Native (Linux, needs `libsdl2-dev`):
 
-    make            # -> bin/postal1-x86_64
+    make            # -> bin/psycho-x86_64
 
 Browser (needs the Emscripten SDK on PATH):
 
@@ -55,7 +77,7 @@ same build and serves it with nginx; that is how psycho.kriogenx.com is deployed
 - `web/shell.html` is the page. It mounts IDBFS at `/game` (game data) and
   `/home/web_user` (settings and saved games), asks for the game folder once,
   copies it into browser storage, then runs `main()` from `/game`.
-- `postal_plus.ini` is embedded at `/defaults/` and copied into `/game` if the
+- `psycho-defaults.ini` is embedded at `/defaults/POSTAL.INI` and copied into `/game` if the
   player's folder has none.
 
 ## AI-enhanced level art
@@ -135,7 +157,7 @@ angle), Chase (behind the player) or First person (from the player's eyes,
 with the player's own model hidden). It is Phase 1 of a full 3D version: the
 engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
 
-- POSTAL's people, weapons and items are already 3D models that the engine
+- The game's people, weapons and items are already 3D models that the engine
   flattens to pixels each frame. `web3d.cpp` records every model
   `CScene::Render3D()` draws: its RSop points, RMesh triangles and RTexture
   colours (static game data, read straight out of wasm memory), its full

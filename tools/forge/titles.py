@@ -82,7 +82,7 @@ def studio_logo():
         y = cy - 30 + i * 26
         d.rectangle((cx - w // 2, y, cx + w // 2, y + 14), fill=(230, 225, 215))
     _centered(d, 290, "KRIOGENX", f, (230, 225, 215))
-    _centered(d, 336, "built on the GPL Postal engine", s, (150, 145, 140))
+    _centered(d, 336, "presents", s, (150, 145, 140))
     return im
 
 
@@ -136,4 +136,4 @@ def build(out):
     save_bmp_cutscene(cutscene(42, (28, 38, 30), (96, 16, 20)), out.path("res/cutscene/maple.bmp"))
     save_bmp_adaptive(rating_card(), out.path("title/rating.bmp"))
     save_bmp_adaptive(studio_logo(), out.path("title/logo2.bmp"))
-    save_bmp_adaptive(logo_title(), out.path("title/postal.bmp"))
+    save_bmp_adaptive(logo_title(), out.path("title/psycho.bmp"))

@@ -773,6 +773,24 @@ int main(int argc, char **argv)
     assert_types_are_sane();
     rspPlatformInit();
 
+	// Psycho's own title cards and credits (web/brand) replace any that come
+	// with the loaded game data.
+	{
+	const char* pszBrand = getenv("PSYCHO_BRAND_DIR");
+	#ifdef __EMSCRIPTEN__
+	if (pszBrand == NULL)
+		pszBrand = "/psycho-brand/";
+	#endif
+	if (pszBrand != NULL)
+		{
+		strncpy(g_szResOverrideDir, pszBrand, sizeof(g_szResOverrideDir) - 2);
+		g_szResOverrideDir[sizeof(g_szResOverrideDir) - 2] = '\0';
+		size_t len = strlen(g_szResOverrideDir);
+		if (len > 0 && g_szResOverrideDir[len - 1] != '/')
+			strcat(g_szResOverrideDir, "/");
+		}
+	}
+
     #if WITH_STEAMWORKS
     if (!prepareSteamworks())
         return 1;

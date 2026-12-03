@@ -1046,7 +1046,7 @@ extern void TheGame(void)
 
 			if (sCorrectCD != 0)
 				{
-				TRACE("Game():  Wrong CD in the drive - this is not the original PostalCD\n");
+				TRACE("Game():  Wrong CD in the drive\n");
 				if (rspMsgBox(RSP_MB_ICN_INFO | RSP_MB_BUT_RETRYCANCEL, g_pszCriticalErrorTitle, g_pszWrongCD, "Wrong CD") == 3)
 					sCorrectCD = -2;
 				else
@@ -1352,10 +1352,10 @@ static int16_t GameCore(void)		// Returns 0 on success.
 		RSP_MB_ICN_INFO | RSP_MB_BUT_OK,
 	#if defined(EXPIRATION_MSG_POSTAL_LAUNCH_WEEKEND)
 		// Title
-		"Postal Launch Weekend Edition",
+		"Psycho Launch Weekend Edition",
 	#elif defined(EXPIRATION_MSG_MARKETING_RELEASE)
 		// Title
-		"Postal Beta Contest",
+		"Psycho Beta Contest",
 		// Message Body
 		"This is a large, single-player, single-level BETA test version -- that means we're "
 		"still working on it and it's not final. But we want your comments to help us make it "
@@ -1364,7 +1364,7 @@ static int16_t GameCore(void)		// Returns 0 on success.
 		"We're giving away tons o' free stuff, including FREE GAMES, T-SHIRTS, and even a hot "
 		"NEW DELL 266MHZ COMPUTER!"
 		NEXT_LINE
-		"If you haven't already registered, visit http://www.gopostal.com to find out more about Postal "
+		"If you haven't already registered, visit our site to find out more about Psycho "
 		"and how you can register for the BETA TEST CONTEST!"
 		NEXT_LINE
 	#else
@@ -3754,7 +3754,7 @@ extern int SynchLog(	// Result of expr.
 
 						rspMsgBox(
 							RSP_MB_ICN_INFO | RSP_MB_BUT_OK,
-							"Postal",
+							APP_NAME,
 							szOut);
 
 						// Make this easy to debug
@@ -3772,7 +3772,7 @@ extern int SynchLog(	// Result of expr.
 #else
 		rspMsgBox(
 			RSP_MB_ICN_STOP | RSP_MB_BUT_OK,
-			"Postal",
+			APP_NAME,
 			"Synchronization logging is disabled for release mode for safety.\n");
 #endif	// defined(_DEBUG) || defined(TRACENASSERT)
 
@@ -4202,7 +4202,7 @@ extern void SeedRand(
 					{
 					rspMsgBox(
 						RSP_MB_ICN_INFO | RSP_MB_BUT_OK,
-						"Postal",
+						APP_NAME,
 						"Random number sequence mismatch!\n\n"
 						"   Was %s(%ld) which got %ld\n\n"
 						"   Now %s(%ld) which got %ld",
@@ -4244,7 +4244,7 @@ extern int rand(void)
 	{
 	rspMsgBox(
 		RSP_MB_ICN_INFO | RSP_MB_BUT_OK,
-		"Postal",
+		APP_NAME,
 		"The stdlib version of rand() was called.  It is forbidden within this application.");
 	return 0;
 	}

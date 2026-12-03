@@ -321,19 +321,19 @@
 
 	#if TARGET == POSTAL_PLUS
 		#if defined(SPAWN)
-			#define APP_NAME				"Postal Plus MP"
-			#define MAIN_MENU_TITLE		"POSTAL PLUS MP"
+			#define APP_NAME				"Psycho MP"
+			#define MAIN_MENU_TITLE		"PSYCHO MP"
 		#elif defined (DEMO)
-			#define APP_NAME				"Postal Plus Demo"
-			#define MAIN_MENU_TITLE		"POSTAL PLUS DEMO"
+			#define APP_NAME				"Psycho Demo"
+			#define MAIN_MENU_TITLE		"PSYCHO DEMO"
 		#else
-			#define APP_NAME				"Postal Plus"
-			#define MAIN_MENU_TITLE		"POSTAL PLUS"
+			#define APP_NAME				"Psycho"
+			#define MAIN_MENU_TITLE		"PSYCHO"
 		#endif
 	#else
 		// Prior to this point, all targets used the same name, so for
 		// consistency sake, let's leave it that way.
-		#define APP_NAME				"Postal"
+		#define APP_NAME				"Psycho"
 		#define MAIN_MENU_TITLE		"PSYCHO"
 	#endif
 

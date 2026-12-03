@@ -1,4 +1,4 @@
-# Decode Postal .say files (RSpry: a list of RSprite, each with an FSPR8 image)
+# Decode .say sprite files (RSpry: a list of RSprite, each with an FSPR8 image)
 # and composite a hood's static layers over its background, the way
 # CHood/CScene draw them: per layer index, opaque sprites then alpha sprites.
 import struct, glob, os, re

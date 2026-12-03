@@ -372,14 +372,14 @@ extern char g_pszCantFindAssets[] =
 	"See code A105 in " APP_NAME " Help for more information.";
 
 extern char g_pszWrongCD[] =
-	"The original Postal CD is not in the drive it was installed from."
+	"The original game CD is not in the drive it was installed from."
 	"\n\n"
-	"The CD in the drive does not appear to be the original Postal CD."
+	"The CD in the drive does not appear to be the original game CD."
 	"\n\n"
-	"Please insert the original Postal CD and click on Retry.";
+	"Please insert the original game CD and click on Retry.";
 
 extern char g_pszPromptForOriginalCD[] =
-	"Please make sure the original Postal CD\n"
+	"Please make sure the original game CD\n"
 	"is in the drive it was installed from.";
 
 extern char g_pszNotOnCDROM[] =
@@ -500,7 +500,7 @@ extern char g_pszPlayOneRealmOnlyMessage[]	=
 	extern char g_pszMultiplayerDisabled[]		=	"Multiplayer is not available in this demo version.";
 	extern char g_pszBuy[]							=	"You can order the full version of the game from"
 																"\n\n"
-																"         www.gopostal.com"
+																"         psycho.kriogenx.com"
 																"\n\n"
 																"You know you want it... what are you waiting for?!";
 #elif LOCALE == GERMAN
@@ -614,8 +614,8 @@ extern char g_pszPlayOneRealmOnlyMessage[]	=
 	extern char g_pszStartSinglePlayerMenu_Title[]			= "SINGLE PLAYER";
 #if defined(START_MENU_ADDON_ITEM)
 	#if TARGET == JAPAN_ADD_ON
-		extern char g_pszStartSinglePlayerMenu_New[]			= "GO POSTAL IN THE USA";
-		extern char g_pszStartSinglePlayerMenu_AddOn[]		= "GO POSTAL IN JAPAN";
+		extern char g_pszStartSinglePlayerMenu_New[]			= "PSYCHO IN THE USA";
+		extern char g_pszStartSinglePlayerMenu_AddOn[]		= "PSYCHO IN JAPAN";
 	#elif TARGET == POSTAL_PLUS
 		extern char g_pszStartSinglePlayerMenu_New[]			= "NEW GAME (ALL LEVELS)";
 		extern char g_pszStartSinglePlayerMenu_AddOn[]		= "SPECIAL DELIVERY LEVELS";
@@ -630,7 +630,7 @@ extern char g_pszPlayOneRealmOnlyMessage[]	=
 	#endif
 #else
 	#if TARGET == SUPER_POSTAL
-		extern char g_pszStartSinglePlayerMenu_New[]			= "GO POSTAL ALL OVER";
+		extern char g_pszStartSinglePlayerMenu_New[]			= "PSYCHO ALL OVER";
 	#elif (TARGET == POSTAL_PLUS || TARGET == POSTAL_2015)
 		extern char g_pszStartSinglePlayerMenu_New[]			= "NEW GAME";
 	#else
@@ -780,7 +780,7 @@ extern char g_pszPlayOneRealmOnlyMessage[]	=
 	extern char g_pszStartSinglePlayerMenu_New[]				= "ORIGINAL SPIEL";	// Mike's lame translation
 	extern char g_pszStartSinglePlayerMenu_AddOn[]			= "ADD-ON SPIEL"		// Mike's lame translation
 #if TARGET == POSTAL_2015
-	extern char g_pszStartSinglePlayerMenu_AddOn2[]			= "SUPER POSTAL";
+	extern char g_pszStartSinglePlayerMenu_AddOn2[]			= "EXTRA LEVELS";
 	extern char g_pszStartSinglePlayerMenu_AllLevels[]	= "ALLE EBENEN"; // FIXME: Google Translated, possibly wrong
 #endif
 	extern char g_pszStartSinglePlayerMenu_LoadLevel[]		= "EBENE LADEN";
@@ -926,7 +926,7 @@ extern char g_pszPlayOneRealmOnlyMessage[]	=
 	extern char g_pszStartSinglePlayerMenu_New[]				= "CHARGER ORIGINAL";	// Mike's lame translation
 	extern char g_pszStartSinglePlayerMenu_AddOn[]			= "CHARGER ADD-ON";		// Mike's lame translation
 #if TARGET == POSTAL_2015
-	extern char g_pszStartSinglePlayerMenu_AddOn2[]			= "SUPER POSTAL";
+	extern char g_pszStartSinglePlayerMenu_AddOn2[]			= "EXTRA LEVELS";
 	extern char g_pszStartSinglePlayerMenu_AllLevels[]	= "TOUS LES NIVEAUX"; // FIXME: Google Translated, probably wrong
 #endif
 	extern char g_pszStartSinglePlayerMenu_LoadLevel[]		= "CHARGER LE NIVEAU";

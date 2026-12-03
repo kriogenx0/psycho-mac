@@ -45,7 +45,7 @@
 	#include "alphablit.h"
 	#include "resmgr.h"
 #endif
-#include "alphablitforpostal.h"
+#include "alphablitgame.h"
 #include "game.h"
 #include "update.h"
 

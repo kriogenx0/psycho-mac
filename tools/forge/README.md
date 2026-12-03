@@ -16,7 +16,7 @@ Needs `libsdl2-dev`, Python 3, NumPy and Pillow.
 `data/` is a complete game folder of loose files. `POSTAL.INI` in it sets
 `NoSakDir = .`, so the engine reads loose files instead of `.sak` archives.
 
-Run the game from the data folder (`cd data && ../bin/postal1-x86_64`), or
+Run the game from the data folder (`cd data && ../bin/psycho-x86_64`), or
 start a level straight from boot with `-level res/levels/single/maple.rlm`.
 
 ## How it is put together

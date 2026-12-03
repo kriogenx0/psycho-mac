@@ -3043,7 +3043,7 @@ class CPlayInput : public CPlay
 							// If app goes to background, we put up a "pause game" message and wait for it to return
 							// to the foreground.  In MP mode, we can't do this or all the other players will freeze!
 							if (rspIsBackground() && !pinfo->IsMP())
-								PauseGame(prealm, "Make Postal the foreground app to resume", 0);
+								PauseGame(prealm, "Make Psycho the foreground app to resume", 0);
 
 							// If "live" and not MP . . .
 							if ((GetInputMode() == INPUT_MODE_LIVE) && !pinfo->IsMP())
@@ -5428,7 +5428,7 @@ extern void Play_SnapPicture(void)
 
 		// Save picture to file
 		char szFileName[RSP_MAX_PATH];
-		sprintf(szFileName, "PostalShot%03ld.bmp", ms_lCurPicture++);
+		sprintf(szFileName, "PsychoShot%03ld.bmp", ms_lCurPicture++);
 
 		// This will require direct access to the composite buffer.
 		rspLockBuffer();

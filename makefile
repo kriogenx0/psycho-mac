@@ -28,7 +28,8 @@ ifeq ($(EMSCRIPTEN),1)
              -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB \
              -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sINVOKE_RUN=0 \
              -sEXPORTED_RUNTIME_METHODS=FS,callMain,UTF8ToString -lidbfs.js \
-             --embed-file postal_plus.ini@/defaults/POSTAL.INI \
+             --embed-file psycho-defaults.ini@/defaults/POSTAL.INI \
+             --embed-file web/brand@/psycho-brand \
              --shell-file web/shell.html --post-js web/psycho-extras.js --post-js web/psycho-hd.js --post-js web/psycho-3d.js
   CLIENTEXE := $(BINDIR)/psycho.html
 else ifeq ($(PANDORA),1)
@@ -39,7 +40,7 @@ else ifeq ($(PANDORA),1)
   LINKER := g++
   steamworks := false
   CFLAGS += -mcpu=cortex-a8 -mfpu=neon -mfloat-abi=softfp -ftree-vectorize -ffast-math -DPANDORA
-  CLIENTEXE := $(BINDIR)/postal1-arm
+  CLIENTEXE := $(BINDIR)/psycho-arm
 else ifeq ($(ODROID),1)
   macosx := false
   CPUARCH := arm
@@ -48,17 +49,17 @@ else ifeq ($(ODROID),1)
   LINKER := g++
   steamworks := false
   CFLAGS += -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -ftree-vectorize -ffast-math -DODROID
-  CLIENTEXE := $(BINDIR)/postal1-arm
+  CLIENTEXE := $(BINDIR)/psycho-arm
 else ifeq ($(linux_x86),1)
   target := linux_x86
   CFLAGS += -m32
-  CLIENTEXE := $(BINDIR)/postal1-x86
+  CLIENTEXE := $(BINDIR)/psycho-x86
 else ifeq ($(macosx_x86),1)
   target := macosx_x86
-  CLIENTEXE := $(BINDIR)/postal1-x86
+  CLIENTEXE := $(BINDIR)/psycho-x86
 else
   target := linux_x86_64
-  CLIENTEXE := $(BINDIR)/postal1-x86_64
+  CLIENTEXE := $(BINDIR)/psycho-x86_64
 endif
 
 # ----------------------------------------------------- ... bleh.
@@ -128,7 +129,7 @@ SRCS := \
 	trigger.cpp \
 	warp.cpp \
 	weapon.cpp \
-	alphablitforpostal.cpp \
+	alphablitgame.cpp \
 	Anim3D.cpp \
 	BufQ.cpp \
 	bulletFest.cpp \
@@ -305,6 +306,9 @@ CFLAGS += -DLOCALE=US -DTARGET=POSTAL_2015
 # includes ...
 CFLAGS += -I$(SRCDIR)
 ifneq ($(CPUARCH),wasm)
+  # Prefer the system SDL2 headers: the bundled ones are 2.0.5, older than
+  # the joystick hotplug calls in Bjoy.cpp.
+  CFLAGS += $(shell sdl2-config --cflags 2>/dev/null)
   CFLAGS += -I$(SRCDIR)/SDL2/include
 endif
 CFLAGS += -I$(SRCDIR)/RSPiX
@@ -390,7 +394,7 @@ ifeq ($(EMSCRIPTEN),1)
 	cp web/touch.js web/three.module.min.js $(BINDIR)/
 
 # Relink (and recopy the page script) when the web page changes.
-$(CLIENTEXE): web/shell.html web/touch.js web/psycho-extras.js web/psycho-hd.js web/psycho-3d.js web/three.module.min.js
+$(CLIENTEXE): web/shell.html web/touch.js web/psycho-extras.js web/psycho-hd.js web/psycho-3d.js web/three.module.min.js $(wildcard web/brand/*/*)
 endif
 
 $(BINDIR) :

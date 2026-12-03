@@ -181,6 +181,10 @@
 #include "resmgr.h"
 #include "CompileOptions.h"
 
+// Psycho: folder (ending in '/') whose files override resources of the same
+// lower-case name, or "" for none. Set at startup (see main.cpp).
+char g_szResOverrideDir[512] = "";
+
 
 //////////////////////////////////////////////////////////////////////
 // Macros.
@@ -363,9 +367,25 @@ int16_t RResMgr::GetInstance(						// Returns 0 on success.
 		{
 		RFile		fileNoSak;
 		RFile*	pfileSrc	= NULL;
+		// Psycho: a file in the brand override folder replaces the game data's
+		// own copy (title cards, credits), whatever data pack is loaded.
+		if (g_szResOverrideDir[0] != '\0')
+			{
+			char szOverride[1024];
+			snprintf(szOverride, sizeof(szOverride), "%s%s", g_szResOverrideDir, (char*)strFilename);
+			FILE* fsOverride = fopen(szOverride, "rb");
+			if (fsOverride != NULL)
+				{
+				if (fileNoSak.Open(fsOverride, endian) == 0)
+					pfileSrc	= &fileNoSak;
+				else
+					fclose(fsOverride);
+				}
+			}
+
 		// If a SAK file is in use, load it from that, otherwise
 		// load it from the disk file.
-		if (m_rfSak.IsOpen())
+		if (!pfileSrc && m_rfSak.IsOpen())
 			pfileSrc	= FromSak(strFilename);
 
 		// If SAK file fails try loading from disk.

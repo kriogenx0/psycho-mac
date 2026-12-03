@@ -77,7 +77,13 @@ def save_bmp_master(im_p, path):
 def save_bmp_adaptive(im_rgb, path, colors=236):
     """Save an RGB image as an 8 bit BMP with its own palette."""
     q = im_rgb.convert("RGB").quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
-    q.save(path)
+    # The engine locks palette entries 0-9 and 246-255 (system colours), so
+    # move the image's colours to 10..245.
+    pal = q.getpalette()[: colors * 3]
+    pal += [0] * (colors * 3 - len(pal))
+    shifted = q.point(lambda i: i + 10)
+    shifted.putpalette([0] * 30 + pal + [0] * ((256 - 10 - colors) * 3))
+    shifted.save(path)
 
 
 def write_u16_raw(path, values):

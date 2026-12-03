@@ -899,7 +899,16 @@ int16_t	ScrollPage(char* pszBackground,char* pszScrollScript,double dScrollRate,
 	CFileTextInput*	pScript = NULL;	// must free it myself!
 
 	// Try to override with our own file, because I'm too lazy to figure out how to regenerate .sak files.
-	FILE *nonsak = fopen(FindCorrectFile("res/credits.txt", "rb"), "rb");
+	// Psycho: the brand override folder's credits come first.
+	FILE *nonsak = NULL;
+	if (g_szResOverrideDir[0] != '\0')
+		{
+		char szOverride[1024];
+		snprintf(szOverride, sizeof(szOverride), "%s%s", g_szResOverrideDir, pszScrollScript);
+		nonsak = fopen(szOverride, "rb");
+		}
+	if (nonsak == NULL)
+		nonsak = fopen(FindCorrectFile("res/credits.txt", "rb"), "rb");
 	if (nonsak != NULL)
 		{
 		pScript = new CFileTextInput;

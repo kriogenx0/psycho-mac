@@ -757,9 +757,9 @@ extern int16_t rspSetVideoMode(	// Returns 0 if successfull, non-zero otherwise
         {
             char buf[128];
             SDL_snprintf(buf, sizeof (buf), "Couldn't create window: %s.", SDL_GetError());
-            fprintf(stderr, "POSTAL: %s\n", buf);
+            fprintf(stderr, "Psycho: %s\n", buf);
             SDL_Quit();
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "POSTAL", buf, NULL);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Psycho", buf, NULL);
             exit(1);
         }
 		int w = 0, h = 0;
@@ -783,11 +783,11 @@ extern int16_t rspSetVideoMode(	// Returns 0 if successfull, non-zero otherwise
         {
             char buf[128];
             SDL_snprintf(buf, sizeof (buf), "Couldn't create %s renderer: %s", bRequestedRenderer ? "requested" : "a", SDL_GetError());
-            fprintf(stderr, "POSTAL: %s\n", buf);
+            fprintf(stderr, "Psycho: %s\n", buf);
             SDL_DestroyWindow(sdlWindow);
             sdlWindow = NULL;
             SDL_Quit();
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "POSTAL", buf, NULL);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Psycho", buf, NULL);
             exit(1);
         }
 
@@ -807,13 +807,13 @@ extern int16_t rspSetVideoMode(	// Returns 0 if successfull, non-zero otherwise
         {
             char buf[128];
             SDL_snprintf(buf, sizeof (buf), "Couldn't create texture: %s", SDL_GetError());
-            fprintf(stderr, "POSTAL: %s\n", buf);
+            fprintf(stderr, "Psycho: %s\n", buf);
             SDL_DestroyRenderer(sdlRenderer);
             sdlRenderer = NULL;
             SDL_DestroyWindow(sdlWindow);
             sdlWindow = NULL;
             SDL_Quit();
-            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "POSTAL", buf, NULL);
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Psycho", buf, NULL);
             exit(1);
         }
 

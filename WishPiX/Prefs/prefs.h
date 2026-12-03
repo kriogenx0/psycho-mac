@@ -41,6 +41,9 @@
 #include "prefline.h"
 
 
+// Psycho: replaces the original game's name with ours, in place.
+void PsychoRename(char* psz);
+
 class RPrefs
 	{
 	public:

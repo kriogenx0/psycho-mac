@@ -463,7 +463,8 @@ DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonGetEm2,			"demon/getem 2-head.wav"
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonGone1,			"demon/gone 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonGone2,			"demon/gone 2-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonGoodOne,		"demon/good 1-head.wav");
-DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonGoPostal4,		"demon/gopostal 6-head.wav");
+// Psycho: voice lines that say the original game's name play other lines.
+DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonGoPostal4,		"demon/kickass 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonHa,				"demon/ha 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonHesOut,			"demon/hesout 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonInHell,			"demon/inhell 1-head.wav");
@@ -476,7 +477,7 @@ DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonNoRegrets,		"demon/noregrets 1-hea
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonOhBaby,			"demon/ohbaby 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonOJ,				"demon/OJ 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonOnlyWeapons,	"demon/onlyweapons 1-head.wav");
-DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonPostal,			"demon/postal 1-head.wav");
+DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonPostal,			"demon/theman 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonSlam,			"demon/slam 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonThatHurt1,		"demon/thathurt 1-head.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonThatHurt2,		"demon/thathurt 2-head.wav");
@@ -523,8 +524,8 @@ DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonBlueLightSpecial,"demon/d4-k 62.wa
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonLowPriceQnty,		"demon/d4-k 66.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonMadeInUSABaby,	"demon/d4-k 70.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonDontTakePlastic, "demon/d4-k 78.wav");
-DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonDontSellPostal1, "demon/d5-k 04.wav");
-DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonDontSellPostal2, "demon/d5-k 05.wav");
+DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonDontSellPostal1, "demon/d4-k 43.wav");
+DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonDontSellPostal2, "demon/d4-k 43.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonSmellsSourMilk,	"demon/d6-k 02.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonBurningGovtCheese,"demon/d6-k 06.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidDemonPropertyValues,	"demon/d6-k 12.wav");
@@ -754,7 +755,7 @@ DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidAmyLookout,				"rsp amy8.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidAndreaThereHeIs,		"rsp andrea-12.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidAndreaThereHeGoes,		"rsp andrea-13.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidAndreaNeedBackup,		"rsp andrea-2.wav");
-DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidAndreaHesPostal,		"rsp andrea-23.wav");
+DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidAndreaHesPostal,		"rsp andrea-24.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidAndreaHesManiac,		"rsp andrea-24.wav");
 DEFINE_SAMPLE_ID(SMDF_NO_DESCRIPT, g_smidAndreaWheresBackup,	"rsp andrea-4.wav");
 DEFINE_SAMPLE_ID(SMDF_FEMALE_PAIN,	g_smidTinaOhMyGod,			"tina naughton#24-1.wav");
