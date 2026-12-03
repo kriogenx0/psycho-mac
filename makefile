@@ -27,9 +27,9 @@ ifeq ($(EMSCRIPTEN),1)
   LDFLAGS += -sUSE_SDL=2 -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 \
              -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB \
              -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sINVOKE_RUN=0 \
-             -sEXPORTED_RUNTIME_METHODS=FS,callMain -lidbfs.js \
+             -sEXPORTED_RUNTIME_METHODS=FS,callMain,UTF8ToString -lidbfs.js \
              --embed-file postal_plus.ini@/defaults/POSTAL.INI \
-             --shell-file web/shell.html --post-js web/psycho-extras.js
+             --shell-file web/shell.html --post-js web/psycho-extras.js --post-js web/psycho-hd.js
   CLIENTEXE := $(BINDIR)/psycho.html
 else ifeq ($(PANDORA),1)
   macosx := false
@@ -387,7 +387,7 @@ ifeq ($(EMSCRIPTEN),1)
 	cp web/touch.js $(BINDIR)/
 
 # Relink (and recopy the page script) when the web page changes.
-$(CLIENTEXE): web/shell.html web/touch.js web/psycho-extras.js
+$(CLIENTEXE): web/shell.html web/touch.js web/psycho-extras.js web/psycho-hd.js
 endif
 
 $(BINDIR) :

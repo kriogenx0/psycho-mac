@@ -877,9 +877,56 @@ extern void rspCacheDirtyRect(
 {
 }
 
+#ifdef __EMSCRIPTEN__
+// Psycho: the last realm view drawn into the screen buffer. CCamera::Snap()
+// reports it; rspPresentFrame() hands it to the page's HD compositor
+// (Module.psychoHDFrame) along with the frame and palette, so the page can
+// replace untouched background pixels with the AI-upscaled level art.
+static struct
+{
+    const void *film;
+    int sceneX, sceneY, viewW, viewH, filmX, filmY;
+    char hood[64];
+    Uint32 frame;
+} WebScene;
+static Uint32 WebPresentCount = 1;
+
+extern void rspWebNoteSceneView(const void *pvFilm, int sceneX, int sceneY, int viewW, int viewH, int filmX, int filmY, const char *pszHood)
+{
+    WebScene.film = pvFilm;
+    WebScene.sceneX = sceneX; WebScene.sceneY = sceneY;
+    WebScene.viewW = viewW; WebScene.viewH = viewH;
+    WebScene.filmX = filmX; WebScene.filmY = filmY;
+    // Keep just the file name: "res/hoods/homer/homer" -> "homer".
+    const char *name = pszHood ? pszHood : "";
+    for (const char *c = name; *c; c++)
+        if (*c == '/' || *c == '\\' || *c == ':') name = c + 1;
+    SDL_strlcpy(WebScene.hood, name, sizeof (WebScene.hood));
+    char *dot = SDL_strchr(WebScene.hood, '.');
+    if (dot) *dot = 0;
+    WebScene.frame = WebPresentCount;
+}
+
+static void WebHDFrame(void)
+{
+    if (!EM_ASM_INT({ return Module.psychoHDFrame ? 1 : 0; }))
+        return;
+    // Only trust a view drawn into this screen buffer since the last present.
+    const bool fresh = WebScene.film == PalettedTexturePointer && WebScene.frame == WebPresentCount;
+    EM_ASM({ Module.psychoHDFrame($0, $1, $2, $3, $4, $4 ? UTF8ToString($5) : '', $6, $7, $8, $9, $10, $11); },
+        PalettedTexturePointer, FramebufferWidth, FramebufferHeight, apeApp,
+        fresh ? 1 : 0, WebScene.hood,
+        WebScene.sceneX, WebScene.sceneY, WebScene.viewW, WebScene.viewH, WebScene.filmX, WebScene.filmY);
+}
+#endif
+
 extern void rspPresentFrame(void)
 {
     if (!sdlWindow) return;
+#ifdef __EMSCRIPTEN__
+    WebHDFrame();
+    WebPresentCount++;
+#endif
 
     // !!! FIXME: I imagine this is not fast. Maybe keep the dirty rect code at least?
     ASSERT(sizeof (apeApp[0]) == sizeof (Uint32));

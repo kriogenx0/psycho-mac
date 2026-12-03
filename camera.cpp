@@ -39,6 +39,10 @@
 
 #include "RSPiX.h"
 #include "camera.h"
+#include "hood.h"
+#ifdef __EMSCRIPTEN__
+extern void rspWebNoteSceneView(const void* pvFilm, int sceneX, int sceneY, int viewW, int viewH, int filmX, int filmY, const char* pszHood);
+#endif
 
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -194,6 +198,13 @@ void CCamera::Snap(void)
 */
 	// Tell scene to render itself onto film (scene handles clipping)
 	m_pScene->Render(m_sSceneViewX, m_sSceneViewY, m_sViewW, m_sViewH, m_pimFilm, m_sFilmViewX, m_sFilmViewY, m_pHood);
+#ifdef __EMSCRIPTEN__
+	// Psycho: tell the page which part of which level background is on screen,
+	// so it can draw the AI-upscaled background there (see Bdisp.cpp).
+	if (m_pHood)
+		rspWebNoteSceneView(m_pimFilm->m_pData, m_sSceneViewX, m_sSceneViewY,
+			m_sViewW, m_sViewH, m_sFilmViewX, m_sFilmViewY, m_pHood->GetBaseName());
+#endif
 	}
 
 
