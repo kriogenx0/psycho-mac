@@ -287,6 +287,10 @@ class CHood : public CThing
 		int16_t GetHeight(void)
 			{ return m_pimBackground->m_sHeight; }
 
+		// Base name for the hood's resources (e.g. "res/hoods/homer/homer").
+		const char* GetBaseName(void)
+			{ return m_acBaseName; }
+
 		// Get realm X rotation.
 		int16_t GetRealmRotX(void)
 			{ return m_sRealmRotX; }

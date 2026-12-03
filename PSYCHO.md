@@ -58,6 +58,28 @@ same build and serves it with nginx; that is how psycho.kriogenx.com is deployed
 - `postal_plus.ini` is embedded at `/defaults/` and copied into `/game` if the
   player's folder has none.
 
+## AI-enhanced level art
+
+Display > Level art switches between the original art and "AI enhanced"
+(the default when the art is available).
+
+- `tools/ai-art/build_hd_pack.py` composites each level's background with its
+  static layers (buildings, trees, cars: the `.say` sprites), upscales it 4x
+  with Real-ESRGAN (`realesr-general-x4v3`) and scales it to 2x. The result is
+  `postal-hd.tar`: one `.webp`, one `.idx.gz` (the composite's palette
+  indices) per level, and `manifest.json`.
+- It is made from the game data, so it is private like the data pack: it sits
+  next to it in Spaces (`psycho-data/postal-hd.tar`) and
+  `web/entrypoint.d/30-psycho-hd.sh` unpacks it into `data/hd/` at container
+  start. Never commit it.
+- In game, `CCamera::Snap()` reports which part of which level is on screen and
+  `rspPresentFrame()` hands that, the frame and the palette to
+  `Module.psychoHDFrame` (`web/psycho-hd.js`). That draws the frame with WebGL2
+  into `#hdcanvas` over the game canvas, and shows the upscaled art wherever a
+  pixel and its neighbours still match the level's static art. Characters,
+  effects, blood, the HUD and menus keep their original pixels. Palette fades
+  are applied to the new art too.
+
 ## Controls and saves in the browser
 
 - Mouse: aims at the cursor by default (UseNewMouse defaults to 1 on the web).
