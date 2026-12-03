@@ -1,6 +1,6 @@
 # Psycho
 
-A top-down action game for the browser, live at https://psycho.kriogenx.com.
+A top-down action game for the browser, live at https://psycho.danceparty.games.
 
 - Play: open the site, sign in, and pick New Game.
 - Build and run it yourself: see `PSYCHO.md`.

@@ -1,5 +1,5 @@
 # Psycho: build the WebAssembly version and serve it as a static site.
-# Used by the Coolify deployment of psycho.kriogenx.com.
+# Used by the Coolify deployment of psycho.danceparty.games.
 
 # Psycho's own game data, generated from code by tools/forge (native tool).
 FROM python:3.12-slim-bookworm AS forge

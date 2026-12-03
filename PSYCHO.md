@@ -1,7 +1,7 @@
 # Psycho
 
 Psycho is a top-down action game that runs in the browser
-(psycho.kriogenx.com), with original maps, menus, characters and a 3D view.
+(psycho.danceparty.games), with original maps, menus, characters and a 3D view.
 
 ## Source
 
@@ -56,7 +56,7 @@ Browser (needs the Emscripten SDK on PATH):
     make EMSCRIPTEN=1    # -> bin-web/psycho.html, .js, .wasm
 
 Serve `bin-web/` over HTTP and open `psycho.html`. The `Dockerfile` does the
-same build and serves it with nginx; that is how psycho.kriogenx.com is deployed
+same build and serves it with nginx; that is how psycho.danceparty.games is deployed
 (Coolify on the DigitalOcean droplet).
 
 ## How the browser port works

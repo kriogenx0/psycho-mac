@@ -500,7 +500,7 @@ extern char g_pszPlayOneRealmOnlyMessage[]	=
 	extern char g_pszMultiplayerDisabled[]		=	"Multiplayer is not available in this demo version.";
 	extern char g_pszBuy[]							=	"You can order the full version of the game from"
 																"\n\n"
-																"         psycho.kriogenx.com"
+																"       psycho.danceparty.games"
 																"\n\n"
 																"You know you want it... what are you waiting for?!";
 #elif LOCALE == GERMAN
