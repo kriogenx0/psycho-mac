@@ -383,6 +383,12 @@ $(BINDIR)/%.a: $(SRCDIR)/%.a
 
 $(CLIENTEXE): $(BINDIR) $(OBJS) $(LIBS)
 	$(LINKER) -o $(CLIENTEXE) $(OBJS) $(LDFLAGS) $(LIBS)
+ifeq ($(EMSCRIPTEN),1)
+	cp web/touch.js $(BINDIR)/
+
+# Relink (and recopy the page script) when the web page changes.
+$(CLIENTEXE): web/shell.html web/touch.js
+endif
 
 $(BINDIR) :
 	$(MAKE) bindir
