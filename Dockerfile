@@ -13,7 +13,11 @@ RUN make EMSCRIPTEN=1 -j"$(nproc)" \
  && if [ -f bin-web/psycho.data ]; then cp bin-web/psycho.data /out/; fi
 
 FROM nginx:1.27-alpine
+# njs handles the login form post (web/auth.js).
+RUN sed -i '1i load_module modules/ngx_http_js_module.so;' /etc/nginx/nginx.conf
 COPY web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY web/auth.js /etc/nginx/njs/auth.js
+COPY web/login.html /usr/share/nginx/html/login.html
 COPY web/entrypoint.d/ /docker-entrypoint.d/
 COPY --from=build /out/ /usr/share/nginx/html/
 EXPOSE 80
