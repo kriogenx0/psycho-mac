@@ -101,6 +101,32 @@ bar and cutscene text stay sharp at any window size. It needs no extra data.
   draws the glyphs from the field's outline in their palette colour, so fades
   still apply.
 
+## HD characters
+
+Display > Characters switches between "HD" (default) and "Original". The
+people (player, enemies, bystanders) and what they carry are real 3D models
+that the engine renders in software at 480 lines; HD renders them a second
+time at 3x (`WEBCHAR_K` in `webchars.h`) from the same meshes, lighting and
+fog. No extra data is needed, and gameplay is unchanged: the normal render
+still happens and nothing reads the HD one.
+
+- `CScene::Render3D()` (scene.cpp) snapshots the screen area a sprite can
+  touch, does the normal render, then `RenderWebHD()` renders it again with a
+  copy of the pipeline whose screen transform is scaled 3x in x and y (depth
+  unchanged, so fog and shading match) and copies the result into the HD
+  layer (`webchars.cpp`).
+- `webchars.cpp` records, per screen pixel, what was under the characters and
+  what they left there. At present (`WebCharsFrame()`, called from
+  `rspPresentFrame()`), a pixel keeps its HD character only if it still holds
+  that value, so anything drawn later (a building or tree in front, blood,
+  explosions, the HUD) wins. The page gets the frame with valid character
+  pixels replaced by what was under them, plus the HD layer
+  (`Module.psychoCharFrame`, texture unit 7).
+- `web/psycho-hd.js` draws the level from that frame (so AI level art
+  continues under the characters) and then the HD characters over it, with
+  smooth edges in Sharp and Smooth scaling and hard ones in Pixelated.
+- Corpses that the engine paints into the level background stay original.
+
 ## Controls and saves in the browser
 
 - Mouse: aims at the cursor by default (UseNewMouse defaults to 1 on the web).

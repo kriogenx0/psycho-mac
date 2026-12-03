@@ -28,13 +28,26 @@
 // palette colour, so it follows palette fades too. Nothing is downloaded for
 // this: the fonts come from the game's own data in the page.
 //
+// It also draws the 3D characters (player, enemies, bystanders) sharper.
+// The engine renders each one a second time at K times the resolution
+// (scene.cpp, webchars.cpp) and, just before psychoHDFrame, hands over that
+// HD layer (Module.psychoCharFrame) together with a frame in which the
+// characters' pixels hold what was under them. Pixels that something else
+// drew over afterwards (a building in front, blood, an explosion, the HUD)
+// are already left out of the HD layer. The compositor draws the level from
+// that frame, so the AI art continues under the characters, then the HD
+// characters over it with smooth edges.
+//
 // Page settings it reads: Module.psychoArt ('ai' | 'original'),
-// Module.psychoText ('hd' | 'original') and Module.psychoScaling
+// Module.psychoText ('hd' | 'original'), Module.psychoChars ('hd' |
+// 'original', read by the engine) and Module.psychoScaling
 // ('sharp' | 'pixel' | 'smooth').
 (function () {
   var canvas = null, gl = null, prog = null, uni = {}, tex = {}, failed = false;
   var manifest = null, levels = {}, current = null;
   var frameW = 0, frameH = 0;
+  // HD character layer: texture unit 7, (K*W) x (K*H) palette indices.
+  var chars = { on: false, k: 1, w: 0, h: 0, prev: null };
 
   Module.psychoHDAvailable = false;
   fetch('data/hd/manifest.json', { cache: 'no-cache' }).then(function (r) {
@@ -54,6 +67,7 @@
     'uniform usampler2D uBgIdx; uniform sampler2D uBgPal; uniform sampler2D uHD;\n' +
     'uniform vec2 uGame; uniform vec2 uOut; uniform vec4 uView; uniform vec2 uMap; uniform vec2 uBgSize;\n' +
     'uniform int uHDOn; uniform int uMode; uniform int uTextOn; uniform usampler2D uTextMask;\n' +
+    'uniform int uCharOn; uniform float uCharK; uniform usampler2D uChar;\n' +
     'out vec4 outColor;\n' +
     // The engine's palette is stored as B,G,R,A bytes.
     'vec3 pal(uint i) { return texelFetch(uPal, ivec2(int(i), 0), 0).bgr; }\n' +
@@ -80,6 +94,20 @@
     '  ivec2 b = ivec2(i);\n' +
     '  vec3 a = mix(colAt(b), colAt(b + ivec2(1, 0)), f.x);\n' +
     '  vec3 c = mix(colAt(b + ivec2(0, 1)), colAt(b + ivec2(1, 1)), f.x);\n' +
+    '  return mix(a, c, f.y);\n' +
+    '}\n' +
+    // HD characters, premultiplied: index 0 is empty.
+    'vec4 charAt(ivec2 q) { q = clamp(q, ivec2(0), ivec2(uGame * uCharK) - 1); uint c = texelFetch(uChar, q, 0).r;\n' +
+    '  return c == 0u ? vec4(0.0) : vec4(pal(c), 1.0); }\n' +
+    'vec4 charColor(vec2 p) {\n' +
+    '  vec2 h = p * uCharK;\n' +
+    '  if (uMode == 1) return charAt(ivec2(floor(h)));\n' +
+    '  vec2 t = h - 0.5; vec2 i = floor(t); vec2 f = t - i;\n' +
+    '  float s = uOut.y / (uGame.y * uCharK);\n' +
+    '  if (uMode == 0 && s > 1.0) f = clamp((f - 0.5) * s + 0.5, 0.0, 1.0);\n' +
+    '  ivec2 b = ivec2(i);\n' +
+    '  vec4 a = mix(charAt(b), charAt(b + ivec2(1, 0)), f.x);\n' +
+    '  vec4 c = mix(charAt(b + ivec2(0, 1)), charAt(b + ivec2(1, 1)), f.x);\n' +
     '  return mix(a, c, f.y);\n' +
     '}\n' +
     'void main() {\n' +
@@ -109,6 +137,7 @@
     '      }\n' +
     '    }\n' +
     '  }\n' +
+    '  if (uCharOn == 1) { vec4 ch = charColor(p); col = col * (1.0 - ch.a) + ch.rgb; }\n' +
     '  outColor = vec4(col, 1.0);\n' +
     '}';
 
@@ -204,7 +233,7 @@
       if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     } catch (e) { console.warn('Psycho HD: shader failed', e); failed = true; return false; }
     gl.useProgram(prog);
-    ['uFrame', 'uPal', 'uBgIdx', 'uBgPal', 'uHD', 'uGame', 'uOut', 'uView', 'uMap', 'uBgSize', 'uHDOn', 'uMode', 'uTextOn', 'uTextMask'].forEach(function (n) {
+    ['uFrame', 'uPal', 'uBgIdx', 'uBgPal', 'uHD', 'uGame', 'uOut', 'uView', 'uMap', 'uBgSize', 'uHDOn', 'uMode', 'uTextOn', 'uTextMask', 'uCharOn', 'uCharK', 'uChar'].forEach(function (n) {
       uni[n] = gl.getUniformLocation(prog, n);
     });
     vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -235,6 +264,8 @@
     gl.uniform1i(uni.uFrame, 0); gl.uniform1i(uni.uPal, 1); gl.uniform1i(uni.uBgIdx, 2);
     gl.uniform1i(uni.uBgPal, 3); gl.uniform1i(uni.uHD, 4); gl.uniform1i(uni.uTextMask, 5);
     tex.textMask = makeTex(5, gl.NEAREST); tex.atlas = makeTex(6, gl.LINEAR);
+    tex.chars = makeTex(7, gl.NEAREST); gl.uniform1i(uni.uChar, 7);
+    gl.activeTexture(gl.TEXTURE7); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(1));
     gl.activeTexture(gl.TEXTURE5); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(1));
     ATLAS = Math.min(ATLAS, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     gl.activeTexture(gl.TEXTURE6); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, ATLAS, ATLAS, 0, gl.RED, gl.UNSIGNED_BYTE, null);
@@ -330,6 +361,33 @@
 
   function hide() { if (canvas) canvas.style.visibility = 'hidden'; }
 
+  // The engine's HD character layer for this frame (webchars.cpp). Only the
+  // rectangle (x0, y0)-(x1, y1) has characters; outside it the layer is
+  // empty, so upload that plus whatever the last upload covered.
+  Module.psychoCharFrame = function (ptr, k, x0, y0, x1, y1, W, H) {
+    chars.on = false;
+    if (failed || (!gl && !initGL())) return;
+    var w = W * k, h = H * k;
+    gl.activeTexture(gl.TEXTURE7);
+    if (chars.w !== w || chars.h !== h) {
+      chars.w = w; chars.h = h; chars.k = k; chars.prev = null;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, w, h, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(w * h));
+    }
+    if (!ptr) return;
+    var r = [x0, y0, x1, y1], p = chars.prev;
+    if (p) r = [Math.min(r[0], p[0]), Math.min(r[1], p[1]), Math.max(r[2], p[2]), Math.max(r[3], p[3])];
+    r = [Math.max(0, r[0]), Math.max(0, r[1]), Math.min(w, r[2]), Math.min(h, r[3])];
+    if (r[2] > r[0] && r[3] > r[1]) {
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, w);
+      var off = ptr + r[1] * w + r[0], len = (r[3] - r[1] - 1) * w + (r[2] - r[0]);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], gl.RED_INTEGER, gl.UNSIGNED_BYTE, HEAPU8.subarray(off, off + len));
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+    }
+    chars.prev = [x0, y0, x1, y1];
+    chars.k = k;
+    chars.on = true;
+  };
+
   Module.psychoHDFrame = function (framePtr, W, H, palPtr, fresh, hood, sx, sy, vw, vh, fx, fy) {
     // Testing aid: the last call's arguments.
     Module.psychoHDLast = { framePtr: framePtr, W: W, H: H, fresh: fresh, hood: hood, sx: sx, sy: sy, vw: vw, vh: vh, fx: fx, fy: fy, levels: levels };
@@ -337,7 +395,9 @@
     var wantText = Module.psychoText !== 'original' && text.n > 0;
     var nText = wantText ? text.n : 0, recs = text.recs, maskPtr = text.maskPtr;
     text.n = 0; // Used once: the engine reports again before every frame.
-    if (failed || (!wantHD && !wantText)) { hide(); return; }
+    var charOn = chars.on ? 1 : 0;
+    chars.on = false; // Likewise.
+    if (failed || (!wantHD && !wantText && !charOn)) { hide(); return; }
     if (!gl && !initGL()) { hide(); return; }
     var game = document.getElementById('canvas');
     var dpr = window.devicePixelRatio || 1;
@@ -370,6 +430,8 @@
       textOn = 1;
     }
     gl.uniform1i(uni.uTextOn, textOn);
+    gl.uniform1i(uni.uCharOn, charOn);
+    gl.uniform1f(uni.uCharK, chars.k);
 
     var on = 0;
     if (wantHD && fresh && hood && manifest.levels[hood]) {

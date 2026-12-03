@@ -159,6 +159,7 @@ SRCS := \
 	ProtoBSDIP.cpp \
 	realm.cpp \
 	scene.cpp \
+	webchars.cpp \
 	score.cpp \
 	settings.cpp \
 	smash.cpp \

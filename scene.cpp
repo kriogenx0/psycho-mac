@@ -323,6 +323,7 @@
 #include "game.h"
 #include "alphablitforpostal.h"
 #include "reality.h"
+#include "webchars.h"
 
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -870,6 +871,12 @@ if (g_bSceneDontBlit == false)
 			&&	m_pipeline.m_sCenY - sRadius >= -sRenderOffY
 			&&	m_pipeline.m_sCenY + sRadius < SCREEN_DIAMETER_FOR_3D - sRenderOffY)
 			{
+#ifdef __EMSCRIPTEN__
+			// Psycho: remember what this sprite draws over, for the HD layer.
+			const bool bWebHD = WebCharsActive(pimDst);
+			if (bWebHD)
+				WebCharsBeforeRender(pimDst, sBlitX, sBlitY, m_pipeline.m_sW, m_pipeline.m_sH, prcDstClip);
+#endif
 			// If fog enabled . . .
 			if (g_GameSettings.m_s3dFog != FALSE)
 				{
@@ -923,6 +930,14 @@ if (g_bSceneDontBlit == false)
 				{
 				// Already in pimDst.
 				}
+#ifdef __EMSCRIPTEN__
+			if (bWebHD)
+				{
+				WebCharsAfterRender();
+				RenderWebHD(ps3Cur, ptransRender, plight, sLightOffset, sRenderOffX, sRenderOffY,
+					sDirectRenderX, sDirectRenderY, sRadius, prcDstClip);
+				}
+#endif
 #if 0	// Set to 1 to see origin target, center of points X, 
 		// rect for bounding cube, and rect for clip image.
 			// Draw bounds.
@@ -1816,6 +1831,68 @@ void CScene::SetupPipeline(						// Returns nothing.
 	// so desired.
 	////////////////////////////////////////////////////////
 	}
+
+#ifdef __EMSCRIPTEN__
+////////////////////////////////////////////////////////////////////////////////
+// Psycho: render a 3D sprite again at WEBCHAR_K times the resolution into the
+// browser's HD character layer (webchars.h). Uses the same view, lighting and
+// fog as the normal render; only the screen scale differs. Must run right
+// after the normal render of the same sprite (the Z buffer is per sprite tree
+// and the transformed points are shared by all pipelines).
+////////////////////////////////////////////////////////////////////////////////
+void CScene::RenderWebHD(
+	CSprite3*	ps3Cur,			// In:  Sprite just rendered.
+	RTransform*	ptransRender,	// In:  Its full transform.
+	RAlpha*		plight,			// In:  Its lighting.
+	int16_t		sLightOffset,	// In:  Its fog offset.
+	int16_t		sRenderOffX,	// In:  Offsets the normal render used.
+	int16_t		sRenderOffY,
+	int16_t		sDirectRenderX,// In:  Where a direct render would have gone.
+	int16_t		sDirectRenderY,
+	int16_t		sRadius,			// In:  Bounding sphere radius on screen.
+	RRect*		prcDstClip)		// In:  Destination clip.
+	{
+	static RPipeLine*	ppipeHD	= NULL;
+	const int16_t	K	= WEBCHAR_K;
+	const int16_t	sSize	= (int16_t)(SCREEN_DIAMETER_FOR_3D * K) + 2 * K;
+
+	if (ppipeHD == NULL)
+		ppipeHD = new RPipeLine;
+	if (ppipeHD->Create(0, sSize) != 0 || ppipeHD->m_pZB == NULL || ppipeHD->m_pimClipBuf == NULL)
+		return;
+	RImage*	pimClip	= ppipeHD->m_pimClipBuf;
+
+	ppipeHD->m_tView		= m_pipeline.m_tView;
+	ppipeHD->m_tScreen	= m_pipeline.m_tScreen;
+	ppipeHD->m_tScreen.Scale(K, K, 1.0);	// Sharper in x and y; same depth, so same fog.
+
+	ppipeHD->Transform(ps3Cur->m_psop, *ptransRender);
+	if (ps3Cur->m_psprParent == NULL)
+		ppipeHD->m_pZB->Clear();
+
+	const int16_t	sOffX	= sRenderOffX * K;
+	const int16_t	sOffY	= sRenderOffY * K;
+	if (g_GameSettings.m_s3dFog != FALSE)
+		ppipeHD->Render(pimClip, 0, 0, ps3Cur->m_pmesh, ppipeHD->m_pZB, ps3Cur->m_ptex,
+			sLightOffset, plight, sOffX, sOffY);
+	else
+		ppipeHD->Render(pimClip, 0, 0, ps3Cur->m_pmesh, ppipeHD->m_pZB, ps3Cur->m_ptex,
+			sOffX, sOffY);
+
+	// The area the sprite can cover in the clip image, with a margin.
+	int16_t	sX	= (m_pipeline.m_sCenX - sRadius + sRenderOffX - 1) * K;
+	int16_t	sY	= (m_pipeline.m_sCenY - sRadius + sRenderOffY - 1) * K;
+	int16_t	sW	= (2 * sRadius + 2) * K;
+	int16_t	sH	= sW;
+	WebCharsPutHD(pimClip, sX, sY, sW, sH, (int32_t)sDirectRenderX * K + sX, (int32_t)sDirectRenderY * K + sY, prcDstClip);
+
+	// Clear what we used.
+	int x0 = MAX(0, (int)sX), y0 = MAX(0, (int)sY);
+	int x1 = MIN((int)pimClip->m_sWidth, sX + sW), y1 = MIN((int)pimClip->m_sHeight, sY + sH);
+	for (int y = y0; y < y1; y++)
+		memset(pimClip->m_pData + (size_t)y * pimClip->m_lPitch + x0, 0, MAX(0, x1 - x0));
+	}
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 // Transform the given points through the CScene's pipeline with the

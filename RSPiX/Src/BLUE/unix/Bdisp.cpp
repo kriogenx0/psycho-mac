@@ -908,16 +908,26 @@ extern void rspWebNoteSceneView(const void *pvFilm, int sceneX, int sceneY, int 
 }
 
 extern void rspWebTextFrame(const Uint8 *pFrame, int W, int H);	// WebText.cpp
+extern const Uint8 *WebCharsFrame(const Uint8 *pFrame, int W, int H);	// webchars.cpp
+
+// The 8-bit screen buffer, for webchars.cpp.
+extern Uint8 *rspWebScreenBuffer(int *pW, int *pH)
+{
+    *pW = FramebufferWidth; *pH = FramebufferHeight;
+    return PalettedTexturePointer;
+}
 
 static void WebHDFrame(void)
 {
     rspWebTextFrame(PalettedTexturePointer, FramebufferWidth, FramebufferHeight);
+    // HD characters: the page gets the frame with them taken out, plus the HD layer.
+    const Uint8 *frame = WebCharsFrame(PalettedTexturePointer, FramebufferWidth, FramebufferHeight);
     if (!EM_ASM_INT({ return Module.psychoHDFrame ? 1 : 0; }))
         return;
     // Only trust a view drawn into this screen buffer since the last present.
     const bool fresh = WebScene.film == PalettedTexturePointer && WebScene.frame == WebPresentCount;
     EM_ASM({ Module.psychoHDFrame($0, $1, $2, $3, $4, $4 ? UTF8ToString($5) : '', $6, $7, $8, $9, $10, $11); },
-        PalettedTexturePointer, FramebufferWidth, FramebufferHeight, apeApp,
+        frame, FramebufferWidth, FramebufferHeight, apeApp,
         fresh ? 1 : 0, WebScene.hood,
         WebScene.sceneX, WebScene.sceneY, WebScene.viewW, WebScene.viewH, WebScene.filmX, WebScene.filmY);
 }

@@ -389,6 +389,13 @@ class CScene
 			RP3d*		p3dPtsDst,		// Out: Ptr to group of pts to transform into.
 			int16_t		sNum);			// In:  The number of pts in p3dPtsSrc to transform.
 
+#ifdef __EMSCRIPTEN__
+		// Psycho: HD render of a 3D sprite for the browser (scene.cpp).
+		void RenderWebHD(CSprite3* ps3Cur, RTransform* ptransRender, RAlpha* plight,
+			int16_t sLightOffset, int16_t sRenderOffX, int16_t sRenderOffY,
+			int16_t sDirectRenderX, int16_t sDirectRenderY, int16_t sRadius, RRect* prcDstClip);
+#endif
+
 		// Render a 3D sprite tree into the specified image.
 		// Ignores non 3D sprites.
 		void DeadRender3D(						// Returns nothing.

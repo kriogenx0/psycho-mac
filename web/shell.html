@@ -111,6 +111,11 @@
       <button data-v="hd">HD</button><button data-v="original">Original</button>
     </div>
   </div>
+  <div class="opt"><span>Characters</span>
+    <div class="seg" data-key="chars">
+      <button data-v="hd">HD</button><button data-v="original">Original</button>
+    </div>
+  </div>
   <div class="opt" data-art hidden><span>Level art</span>
     <div class="seg" data-key="art">
       <button data-v="ai">AI enhanced</button><button data-v="original">Original</button>
@@ -134,12 +139,13 @@
     pixel: 'Pixelated: hard, blocky pixel edges.',
     smooth: 'Smooth: soft, filtered edges.'
   };
-  var display = { aspect: 'auto', scaling: 'sharp', art: 'ai', text: 'hd' };
+  var display = { aspect: 'auto', scaling: 'sharp', art: 'ai', text: 'hd', chars: 'hd' };
   try { var saved = JSON.parse(localStorage.getItem('psycho.display') || '{}');
     if (saved.aspect === 'auto' || ASPECTS[saved.aspect]) display.aspect = saved.aspect;
     if (SCALING_HINT[saved.scaling]) display.scaling = saved.scaling;
     if (saved.art === 'original') display.art = 'original';
     if (saved.text === 'original') display.text = 'original';
+    if (saved.chars === 'original') display.chars = 'original';
   } catch (e) {}
   var playing = false, runningWidth = 0;
 
@@ -169,6 +175,7 @@
     c.classList.toggle('pixelated', display.scaling === 'pixel');
     Module.psychoArt = display.art;
     Module.psychoText = display.text;
+    Module.psychoChars = display.chars;
     Module.psychoScaling = display.scaling;
   }
   function renderDisplay(root) {
@@ -186,8 +193,11 @@
       // The Level art row appears once the private pack has upscaled art.
       root.querySelector('[data-art]').hidden = !(window.Module && Module.psychoHDAvailable);
       if (lastKey === 'art') hint = display.art === 'ai'
-        ? 'AI enhanced: level backgrounds upscaled 2x with Real-ESRGAN. Characters and effects stay original.'
+        ? 'AI enhanced: level backgrounds upscaled 2x with Real-ESRGAN. Effects and blood stay original.'
         : 'Original: the 1997 level art.';
+      if (lastKey === 'chars') hint = display.chars === 'hd'
+        ? 'HD: people and their weapons drawn from their 3D models at 3x resolution, so they stay sharp and detailed.'
+        : 'Original: characters drawn at the game\'s 480 lines, like everything else.';
       if (lastKey === 'text') hint = display.text === 'hd'
         ? 'HD: menu and message text redrawn at screen resolution from the game\'s own fonts.'
         : 'Original: text drawn at the game\'s 480 lines, like everything else.';
