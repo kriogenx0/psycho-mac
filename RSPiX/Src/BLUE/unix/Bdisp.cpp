@@ -907,8 +907,11 @@ extern void rspWebNoteSceneView(const void *pvFilm, int sceneX, int sceneY, int 
     WebScene.frame = WebPresentCount;
 }
 
+extern void rspWebTextFrame(const Uint8 *pFrame, int W, int H);	// WebText.cpp
+
 static void WebHDFrame(void)
 {
+    rspWebTextFrame(PalettedTexturePointer, FramebufferWidth, FramebufferHeight);
     if (!EM_ASM_INT({ return Module.psychoHDFrame ? 1 : 0; }))
         return;
     // Only trust a view drawn into this screen buffer since the last present.

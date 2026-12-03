@@ -219,6 +219,7 @@ RSSRCS := \
 	RSPiX/Src/GREEN/BLiT/Rotate96.cpp \
 	RSPiX/Src/GREEN/BLiT/RPrint.cpp \
 	RSPiX/Src/GREEN/BLiT/ScaleFlat.cpp \
+	RSPiX/Src/GREEN/BLiT/WebText.cpp \
 	RSPiX/Src/ORANGE/GameLib/ANIMSPRT.cpp \
 	RSPiX/Src/ORANGE/Attribute/attribute.cpp \
 	RSPiX/Src/ORANGE/GUI/btn.cpp \

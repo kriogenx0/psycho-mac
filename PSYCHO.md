@@ -80,6 +80,27 @@ Display > Level art switches between the original art and "AI enhanced"
   effects, blood, the HUD and menus keep their original pixels. Palette fades
   are applied to the new art too.
 
+## HD text
+
+Display > Text switches between "HD" (default) and "Original". HD redraws
+the game's own font glyphs at screen resolution, so menus, messages, the score
+bar and cutscene text stay sharp at any window size. It needs no extra data.
+
+- `RPrint::DrawText()` calls `rspWebTextGlyph()` (`RSPiX/Src/GREEN/BLiT/WebText.cpp`)
+  for every glyph it draws, recording the buffer, rectangle, colour and the
+  exact pixels set. The 8-bit `rspBlit()`, `rspBlitT()` and `rspBlitA()` copy
+  those records along with the pixels (GUI items are drawn into their own
+  buffers first), and opaque blits and `rspRect()` drop the ones they cover.
+- At present, `rspWebTextFrame()` keeps the glyphs in the screen buffer whose
+  pixels are still visible (newest first, so drop shadows under letters count
+  only their uncovered pixels) and passes them to `Module.psychoTextFrame`.
+  For each glyph it also sends the largest size of that character in its font,
+  if shrinking that gives the drawn glyph, else the drawn glyph itself.
+- `web/psycho-hd.js` turns each master into a smooth field (upscaled 2x and
+  blurred), fills the original glyph pixels in from their surroundings, and
+  draws the glyphs from the field's outline in their palette colour, so fades
+  still apply.
+
 ## Controls and saves in the browser
 
 - Mouse: aims at the cursor by default (UseNewMouse defaults to 1 on the web).

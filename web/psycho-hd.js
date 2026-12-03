@@ -19,8 +19,18 @@
 //   data/hd/<hood>.webp     the level background, upscaled (scale x w by scale x h)
 //   data/hd/<hood>.idx.gz   the original background's palette indices, w*h bytes, gzipped
 //
-// Page settings it reads: Module.psychoArt ('ai' | 'original') and
-// Module.psychoScaling ('sharp' | 'pixel' | 'smooth').
+// It also redraws text at display resolution. The engine (WebText.cpp)
+// reports, just before each psychoHDFrame call, which font glyphs are visible
+// in the frame (Module.psychoTextFrame) and, once per glyph, the largest
+// master bitmap of it in its font (Module.psychoTextGlyph). The compositor
+// fills the original glyph pixels in from their surroundings, then draws each
+// glyph from a smoothed, upscaled version of its master in the glyph's
+// palette colour, so it follows palette fades too. Nothing is downloaded for
+// this: the fonts come from the game's own data in the page.
+//
+// Page settings it reads: Module.psychoArt ('ai' | 'original'),
+// Module.psychoText ('hd' | 'original') and Module.psychoScaling
+// ('sharp' | 'pixel' | 'smooth').
 (function () {
   var canvas = null, gl = null, prog = null, uni = {}, tex = {}, failed = false;
   var manifest = null, levels = {}, current = null;
@@ -43,12 +53,24 @@
     'uniform usampler2D uFrame; uniform sampler2D uPal;\n' +
     'uniform usampler2D uBgIdx; uniform sampler2D uBgPal; uniform sampler2D uHD;\n' +
     'uniform vec2 uGame; uniform vec2 uOut; uniform vec4 uView; uniform vec2 uMap; uniform vec2 uBgSize;\n' +
-    'uniform int uHDOn; uniform int uMode;\n' +
+    'uniform int uHDOn; uniform int uMode; uniform int uTextOn; uniform usampler2D uTextMask;\n' +
     'out vec4 outColor;\n' +
     // The engine's palette is stored as B,G,R,A bytes.
     'vec3 pal(uint i) { return texelFetch(uPal, ivec2(int(i), 0), 0).bgr; }\n' +
     'uint idxAt(ivec2 q) { q = clamp(q, ivec2(0), ivec2(uGame) - 1); return texelFetch(uFrame, q, 0).r; }\n' +
-    'vec3 colAt(ivec2 q) { return pal(idxAt(q)); }\n' +
+    'bool isText(ivec2 q) { q = clamp(q, ivec2(0), ivec2(uGame) - 1); return uTextOn == 1 && texelFetch(uTextMask, q, 0).r != 0u; }\n' +
+    // Under a redrawn glyph: blend the nearest pixels that are not text.
+    'vec3 fillAt(ivec2 q) {\n' +
+    '  vec3 sum = vec3(0.0); float wsum = 0.0;\n' +
+    '  for (int dy = -3; dy <= 3; dy++) for (int dx = -3; dx <= 3; dx++) {\n' +
+    '    ivec2 r = q + ivec2(dx, dy);\n' +
+    '    if (isText(r)) continue;\n' +
+    '    float w = 1.0 / float(dx * dx + dy * dy);\n' +
+    '    sum += pal(idxAt(r)) * w; wsum += w;\n' +
+    '  }\n' +
+    '  return wsum > 0.0 ? sum / wsum : pal(idxAt(q));\n' +
+    '}\n' +
+    'vec3 colAt(ivec2 q) { return isText(q) ? fillAt(q) : pal(idxAt(q)); }\n' +
     'vec3 lowColor(vec2 p) {\n' +
     '  if (uMode == 1) return colAt(ivec2(floor(p)));\n' +
     '  vec2 t = p - 0.5; vec2 i = floor(t); vec2 f = t - i;\n' +
@@ -70,12 +92,12 @@
     '    ivec2 bg = ip + ivec2(uMap);\n' +
     '    if (all(greaterThanEqual(ip, v0)) && all(lessThan(ip, v1)) && all(greaterThanEqual(bg, ivec2(0))) && all(lessThan(bg, ivec2(uBgSize)))) {\n' +
     '      uint bi = texelFetch(uBgIdx, bg, 0).r;\n' +
-    '      if (idxAt(ip) == bi) {\n' +
+    '      if (idxAt(ip) == bi || isText(ip)) {\n' +
     '        int m = 0;\n' +
     '        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {\n' +
     '          ivec2 q = ip + ivec2(dx, dy), qb = bg + ivec2(dx, dy);\n' +
     '          bool inside = all(greaterThanEqual(q, v0)) && all(lessThan(q, v1)) && all(greaterThanEqual(qb, ivec2(0))) && all(lessThan(qb, ivec2(uBgSize)));\n' +
-    '          if (inside && idxAt(q) == texelFetch(uBgIdx, qb, 0).r) m++;\n' +
+    '          if (inside && (idxAt(q) == texelFetch(uBgIdx, qb, 0).r || isText(q))) m++;\n' +
     '        }\n' +
     '        float w = clamp(float(m - 5) / 4.0, 0.0, 1.0);\n' +
     '        vec3 hd = texture(uHD, (p + uMap) / uBgSize).rgb;\n' +
@@ -89,6 +111,77 @@
     '  }\n' +
     '  outColor = vec4(col, 1.0);\n' +
     '}';
+
+  // Glyph pass: one quad per glyph, drawn in game coordinates.
+  var GVS = '#version 300 es\n' +
+    'in vec2 aPos; in vec2 aUV; in float aColor; in vec4 aClip;\n' +
+    'uniform vec2 uGame;\n' +
+    'out vec2 vUV; out vec2 vGame; flat out int vColor; flat out vec4 vClip;\n' +
+    'void main() {\n' +
+    '  vUV = aUV; vGame = aPos; vColor = int(aColor + 0.5); vClip = aClip;\n' +
+    '  gl_Position = vec4(aPos.x / uGame.x * 2.0 - 1.0, 1.0 - aPos.y / uGame.y * 2.0, 0.0, 1.0);\n' +
+    '}';
+  var GFS = '#version 300 es\n' +
+    'precision highp float;\n' +
+    'uniform sampler2D uAtlas; uniform sampler2D uPal;\n' +
+    'in vec2 vUV; in vec2 vGame; flat in int vColor; flat in vec4 vClip;\n' +
+    'out vec4 outColor;\n' +
+    'void main() {\n' +
+    '  if (vGame.x < vClip.x || vGame.y < vClip.y || vGame.x > vClip.z || vGame.y > vClip.w) discard;\n' +
+    '  float d = texture(uAtlas, vUV).r;\n' +
+    '  float w = max(fwidth(d) * 0.75, 0.002);\n' +
+    '  float a = smoothstep(0.5 - w, 0.5 + w, d);\n' +
+    '  if (a <= 0.0) discard;\n' +
+    '  outColor = vec4(texelFetch(uPal, ivec2(vColor, 0), 0).bgr, a);\n' +
+    '}';
+
+  // Glyph atlas: each master bitmap becomes a smooth field (upscaled, then
+  // blurred) whose 0.5 level is the letter's outline.
+  var ATLAS = 4096, FIELD_K = 2, FIELD_PAD = 4;
+  var glyphs = {}, byMaster = {}, pendingGlyphs = [], shelf = { x: 0, y: 0, h: 0 };
+  var gprog = null, guni = {}, gvao = null, gbuf = null, vao = null;
+  var text = { n: 0, recs: null, maskPtr: 0 };
+
+  function makeField(px, mw, mh) {
+    var k = FIELD_K, P = FIELD_PAD, fw = mw * k + 2 * P, fh = mh * k + 2 * P;
+    var a = new Float32Array(fw * fh), b = new Float32Array(fw * fh);
+    for (var y = 0; y < mh * k; y++) for (var x = 0; x < mw * k; x++)
+      a[(y + P) * fw + x + P] = px[((y / k) | 0) * mw + ((x / k) | 0)] ? 1 : 0;
+    // Separable Gaussian, sigma 0.6 master pixels.
+    var sig = 0.6 * k, r = Math.ceil(sig * 3), ker = [], ks = 0;
+    for (var i = -r; i <= r; i++) { var v = Math.exp(-i * i / (2 * sig * sig)); ker.push(v); ks += v; }
+    for (i = 0; i < ker.length; i++) ker[i] /= ks;
+    for (y = 0; y < fh; y++) for (x = 0; x < fw; x++) {
+      var t = 0;
+      for (i = -r; i <= r; i++) { var xx = x + i; if (xx >= 0 && xx < fw) t += a[y * fw + xx] * ker[i + r]; }
+      b[y * fw + x] = t;
+    }
+    var out = new Uint8Array(fw * fh);
+    for (y = 0; y < fh; y++) for (x = 0; x < fw; x++) {
+      t = 0;
+      for (i = -r; i <= r; i++) { var yy = y + i; if (yy >= 0 && yy < fh) t += b[yy * fw + x] * ker[i + r]; }
+      out[y * fw + x] = Math.max(0, Math.min(255, Math.round(t * 255)));
+    }
+    return { data: out, w: fw, h: fh };
+  }
+  function addGlyph(g) {
+    if (byMaster[g.master]) { glyphs[g.id] = byMaster[g.master]; return; }
+    var f = makeField(g.px, g.mw, g.mh);
+    if (shelf.x + f.w > ATLAS) { shelf.x = 0; shelf.y += shelf.h + 1; shelf.h = 0; }
+    if (shelf.y + f.h > ATLAS) return; // Atlas full: this glyph stays as drawn.
+    gl.activeTexture(gl.TEXTURE6);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, shelf.x, shelf.y, f.w, f.h, gl.RED, gl.UNSIGNED_BYTE, f.data);
+    glyphs[g.id] = byMaster[g.master] = { u0: shelf.x / ATLAS, v0: shelf.y / ATLAS, u1: (shelf.x + f.w) / ATLAS, v1: (shelf.y + f.h) / ATLAS,
+      mw: g.mw, mh: g.mh };
+    shelf.x += f.w + 1; shelf.h = Math.max(shelf.h, f.h);
+  }
+  Module.psychoTextGlyph = function (id, ptr, w, h, master) {
+    pendingGlyphs.push({ id: id, px: HEAPU8.slice(ptr, ptr + w * h), mw: w, mh: h, master: master });
+  };
+  Module.psychoTextFrame = function (recPtr, n, maskPtr) {
+    text.n = n; text.maskPtr = maskPtr;
+    text.recs = n ? HEAP32.slice(recPtr >> 2, (recPtr >> 2) + n * 10) : null;
+  };
 
   function initGL() {
     canvas = document.getElementById('hdcanvas');
@@ -107,19 +200,40 @@
       if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     } catch (e) { console.warn('Psycho HD: shader failed', e); failed = true; return false; }
     gl.useProgram(prog);
-    ['uFrame', 'uPal', 'uBgIdx', 'uBgPal', 'uHD', 'uGame', 'uOut', 'uView', 'uMap', 'uBgSize', 'uHDOn', 'uMode'].forEach(function (n) {
+    ['uFrame', 'uPal', 'uBgIdx', 'uBgPal', 'uHD', 'uGame', 'uOut', 'uView', 'uMap', 'uBgSize', 'uHDOn', 'uMode', 'uTextOn', 'uTextMask'].forEach(function (n) {
       uni[n] = gl.getUniformLocation(prog, n);
     });
+    vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     var buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     var loc = gl.getAttribLocation(prog, 'aPos');
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    try {
+      gprog = gl.createProgram();
+      gl.attachShader(gprog, sh(gl.VERTEX_SHADER, GVS)); gl.attachShader(gprog, sh(gl.FRAGMENT_SHADER, GFS));
+      gl.linkProgram(gprog);
+      if (!gl.getProgramParameter(gprog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(gprog));
+      ['uGame', 'uAtlas', 'uPal'].forEach(function (n) { guni[n] = gl.getUniformLocation(gprog, n); });
+      gvao = gl.createVertexArray(); gl.bindVertexArray(gvao);
+      gbuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, gbuf);
+      var stride = 9 * 4;
+      [['aPos', 2, 0], ['aUV', 2, 8], ['aColor', 1, 16], ['aClip', 4, 20]].forEach(function (a) {
+        var l = gl.getAttribLocation(gprog, a[0]);
+        gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, a[1], gl.FLOAT, false, stride, a[2]);
+      });
+    } catch (e) { console.warn('Psycho text: shader failed', e); gprog = null; }
+    gl.bindVertexArray(null);
+    gl.useProgram(prog);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     tex.frame = makeTex(0, gl.NEAREST); tex.pal = makeTex(1, gl.NEAREST);
     tex.bgIdx = makeTex(2, gl.NEAREST); tex.bgPal = makeTex(3, gl.NEAREST); tex.hd = makeTex(4, gl.LINEAR);
     gl.uniform1i(uni.uFrame, 0); gl.uniform1i(uni.uPal, 1); gl.uniform1i(uni.uBgIdx, 2);
-    gl.uniform1i(uni.uBgPal, 3); gl.uniform1i(uni.uHD, 4);
+    gl.uniform1i(uni.uBgPal, 3); gl.uniform1i(uni.uHD, 4); gl.uniform1i(uni.uTextMask, 5);
+    tex.textMask = makeTex(5, gl.NEAREST); tex.atlas = makeTex(6, gl.LINEAR);
+    gl.activeTexture(gl.TEXTURE5); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(1));
+    ATLAS = Math.min(ATLAS, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    gl.activeTexture(gl.TEXTURE6); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, ATLAS, ATLAS, 0, gl.RED, gl.UNSIGNED_BYTE, null);
     // Placeholders so every sampler is complete before a level loads.
     gl.activeTexture(gl.TEXTURE2); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(1));
     gl.activeTexture(gl.TEXTURE3); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
@@ -183,12 +297,43 @@
     Object.keys(levels).forEach(function (n) { if (levels[n] !== L && levels[n].ready) delete levels[n]; });
   }
 
+  // Draw the frame's glyphs over the composed frame.
+  function drawGlyphs(recs, n, W, H) {
+    var v = new Float32Array(n * 6 * 9), k = 0;
+    for (var i = 0; i < n; i++) {
+      var r = recs.subarray(i * 10, i * 10 + 10), g = glyphs[r[9]];
+      if (!g) continue;
+      // The atlas entry is the master plus padding; map it onto the glyph's
+      // rectangle the way the engine scaled the master into it.
+      var sx = r[2] / g.mw, sy = r[3] / g.mh, pad = FIELD_PAD / FIELD_K;
+      var x0 = r[0] - pad * sx, y0 = r[1] - pad * sy, x1 = r[0] + r[2] + pad * sx, y1 = r[1] + r[3] + pad * sy;
+      var quad = [[x0, y0, g.u0, g.v0], [x1, y0, g.u1, g.v0], [x0, y1, g.u0, g.v1],
+        [x0, y1, g.u0, g.v1], [x1, y0, g.u1, g.v0], [x1, y1, g.u1, g.v1]];
+      for (var q = 0; q < 6; q++) {
+        v[k++] = quad[q][0]; v[k++] = quad[q][1]; v[k++] = quad[q][2]; v[k++] = quad[q][3];
+        v[k++] = r[8]; v[k++] = r[4]; v[k++] = r[5]; v[k++] = r[6]; v[k++] = r[7];
+      }
+    }
+    if (!k) return;
+    gl.useProgram(gprog); gl.bindVertexArray(gvao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gbuf);
+    gl.bufferData(gl.ARRAY_BUFFER, v.subarray(0, k), gl.STREAM_DRAW);
+    gl.uniform2f(guni.uGame, W, H); gl.uniform1i(guni.uAtlas, 6); gl.uniform1i(guni.uPal, 1);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.TRIANGLES, 0, k / 9);
+    gl.disable(gl.BLEND); gl.bindVertexArray(null); gl.useProgram(prog);
+  }
+
   function hide() { if (canvas) canvas.style.visibility = 'hidden'; }
 
   Module.psychoHDFrame = function (framePtr, W, H, palPtr, fresh, hood, sx, sy, vw, vh, fx, fy) {
     // Testing aid: the last call's arguments.
     Module.psychoHDLast = { framePtr: framePtr, W: W, H: H, fresh: fresh, hood: hood, sx: sx, sy: sy, vw: vw, vh: vh, fx: fx, fy: fy, levels: levels };
-    if (!manifest || Module.psychoArt === 'original' || failed) { hide(); return; }
+    var wantHD = !!manifest && Module.psychoArt !== 'original';
+    var wantText = Module.psychoText !== 'original' && text.n > 0;
+    var nText = wantText ? text.n : 0, recs = text.recs, maskPtr = text.maskPtr;
+    text.n = 0; // Used once: the engine reports again before every frame.
+    if (failed || (!wantHD && !wantText)) { hide(); return; }
     if (!gl && !initGL()) { hide(); return; }
     var game = document.getElementById('canvas');
     var dpr = window.devicePixelRatio || 1;
@@ -198,6 +343,7 @@
     if (canvas.width !== ow || canvas.height !== oh) { canvas.width = ow; canvas.height = oh; }
     canvas.style.width = game.style.width; canvas.style.height = game.style.height;
     gl.viewport(0, 0, ow, oh);
+    gl.useProgram(prog); gl.bindVertexArray(vao); gl.disable(gl.BLEND);
 
     gl.activeTexture(gl.TEXTURE0);
     if (W !== frameW || H !== frameH) {
@@ -208,8 +354,21 @@
     gl.activeTexture(gl.TEXTURE1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, HEAPU8.subarray(palPtr, palPtr + 1024));
 
+    var textOn = 0;
+    if (nText && gprog) {
+      gl.activeTexture(gl.TEXTURE5);
+      if (tex.maskW !== W || tex.maskH !== H) {
+        tex.maskW = W; tex.maskH = H;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, W, H, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, null);
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RED_INTEGER, gl.UNSIGNED_BYTE, HEAPU8.subarray(maskPtr, maskPtr + W * H));
+      while (pendingGlyphs.length) addGlyph(pendingGlyphs.shift());
+      textOn = 1;
+    }
+    gl.uniform1i(uni.uTextOn, textOn);
+
     var on = 0;
-    if (fresh && hood && manifest.levels[hood]) {
+    if (wantHD && fresh && hood && manifest.levels[hood]) {
       var L = loadLevel(hood);
       if (L.ready) { bindLevel(L); on = 1; }
     }
@@ -220,6 +379,7 @@
     gl.uniform1i(uni.uHDOn, on);
     gl.uniform1i(uni.uMode, Module.psychoScaling === 'pixel' ? 1 : Module.psychoScaling === 'smooth' ? 2 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (textOn) drawGlyphs(recs, nText, W, H);
     canvas.style.visibility = 'visible';
   };
 })();

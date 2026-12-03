@@ -365,6 +365,7 @@ void	RPrint::DrawText()
 					{
 					case RImage::FSPR1:
 							rspBlit(m_ShadowColor,pim,m_pimDst,sX+sShadowX,sY+sShadowY,sW,m_sCellH);
+							rspWebTextGlyph(m_pimDst,sX+sShadowX,sY+sShadowY,sW,m_sCellH,m_ShadowColor,pim,m_pfnCurFont,(uint8_t)ms_szLineText[i]);
 					}
 			}
 		}
@@ -384,7 +385,10 @@ void	RPrint::DrawText()
 					if (m_pimDst->m_type == RImage::BMP1)
 						rspBlitToMono(pim,m_pimDst,sX,sY,sW,m_sCellH);
 					else
+						{
 						rspBlit(m_ForegroundColor,pim,m_pimDst,sX + sMainX,sY + sMainY,sW,m_sCellH);
+						rspWebTextGlyph(m_pimDst,sX + sMainX,sY + sMainY,sW,m_sCellH,m_ForegroundColor,pim,m_pfnCurFont,(uint8_t)ms_szLineText[i]);
+						}
 				break;
 				case RImage::BMP8:
 					rspBlitT(pim,m_pimDst,sX,sY,sW,m_sCellH);

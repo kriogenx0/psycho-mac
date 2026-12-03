@@ -625,4 +625,22 @@ static const int16_t gsBitsToShift[] =
 #endif // PATHS_IN_INCLUDES
 
 //====================================
+
+//====================================
+// Psycho (browser build): track where font glyphs end up so the page can
+// redraw text at display resolution (see WebText.cpp). No-ops elsewhere.
+#ifdef __EMSCRIPTEN__
+class RFont;
+extern void rspWebTextGlyph(RImage* pimDst, int16_t sX, int16_t sY, int16_t sW, int16_t sH,
+	uint32_t ulColor, RImage* pimGlyph, RFont* pFont, int16_t sChar);
+extern void rspWebTextCopy(RImage* pimSrc, RImage* pimDst, int16_t sSrcX, int16_t sSrcY,
+	int16_t sDstX, int16_t sDstY, int16_t sW, int16_t sH, bool bOpaque);
+extern void rspWebTextClear(RImage* pimDst, int16_t sX, int16_t sY, int16_t sW, int16_t sH);
+#else
+#define rspWebTextGlyph(...) ((void)0)
+#define rspWebTextCopy(...) ((void)0)
+#define rspWebTextClear(...) ((void)0)
+#endif
+
+//====================================
 #endif

@@ -417,6 +417,7 @@ inline void _BLiT_MA(uint8_t* pSrc,uint8_t* pDst,int32_t lSrcPitch, int32_t lDst
 int16_t	rspBlitA(RImage* pimSrc,RImage* pimDst,int16_t sX,int16_t sY,
 				int16_t sW,int16_t sH,const RRect* prDst,const RRect* prSrc)
 	{
+	rspWebTextCopy(pimSrc,pimDst,sX,sY,sX,sY,sW,sH,true);
 
 #ifdef _DEBUG
 	// Since all parameter validation is done in BLiT, we don't try here!
@@ -713,6 +714,7 @@ int16_t	rspBlit(RImage* pimSrc,RImage* pimDst,int16_t sSrcX,int16_t sSrcY,int16_
 		}
 
 	//**************  INSERT BUFFER HOOKS HERE!  ************************
+	rspWebTextCopy(pimSrc,pimDst,sSrcX,sSrcY,sDstX,sDstY,sW,sH,true);
 
 	// do OS based copying!
 	//short sNeedToUnlock = 0; // will be the name of a buffer to unlock.
@@ -1032,6 +1034,7 @@ int16_t rspRect(U32 color,RImage* pimDst,int16_t sX,int16_t sY,int16_t sW,int16_
 		}
 
 	//**************  INSERT BUFFER HOOKS HERE!  ************************
+	rspWebTextClear(pimDst,sX,sY,sW,sH);
 
 	int16_t sNeedToUnlock = 0; // will be the name of a buffer to unlock.
 	int16_t sBlitTypeDst = 0;

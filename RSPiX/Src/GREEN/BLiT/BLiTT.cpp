@@ -167,6 +167,7 @@ int16_t	rspBlitT(uint32_t ucTransparent,RImage* pimSrc,RImage* pimDst,int16_t sS
 		}
 
 	//**************  INSERT BUFFER HOOKS HERE!  ************************
+	rspWebTextCopy(pimSrc,pimDst,sSrcX,sSrcY,sDstX,sDstY,sW,sH,false);
 
 	// do OS based copying!
 	int16_t sNeedToUnlock = 0; // will be the name of a buffer to unlock.
