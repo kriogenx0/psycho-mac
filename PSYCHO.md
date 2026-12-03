@@ -246,8 +246,7 @@ height) and walls for indoor levels whose height map is flat.
 Up to 4 players play a level together over the internet, all against its
 hostiles. "Play co-op" on the start screen (or Co-op in the game's top bar)
 opens a room and shows an invite link (`/?room=CODE`); friends open it and
-press Join game, and the host presses Start. Works on both domains; on
-psycho.kriogenx.com friends need a sign-in, psycho.danceparty.games is open.
+press Join game, and the host presses Start. No sign-in is needed.
 
 - The engine's own network game does the work: every browser runs the same
   simulation in lockstep and only inputs are exchanged (`NetClient.cpp`,
