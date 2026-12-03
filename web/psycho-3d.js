@@ -235,55 +235,115 @@
 
   // Build the terrain mesh: one quad per run of equal-height cells in a row,
   // plus vertical walls where neighbouring heights differ.
+  //
+  // Texturing. The level art is one picture taken from the north-facing
+  // camera, so each surface takes the pixel that camera saw at that point
+  // when it could see it (roofs, ground, south-facing walls). For the rest:
+  //  - ground hidden behind a building takes the ground just north of the
+  //    building, mirrored;
+  //  - north-facing walls repeat the same building's south front;
+  //  - east and west walls continue that front round the corner.
   function buildTerrainGeometry(L) {
     var pos = [], uv = [], nrm = [], idx = [];
     var W = L.bgW || L.gw * L.step, H = L.bgH || L.gh * L.step;
     var st = L.step, s = L.sin, c = L.cos;
-    function vert(x, y, z, nx, ny, nz) {
-      pos.push(x, y, z); nrm.push(nx, ny, nz);
-      // The art pixel the original camera saw at this realm point.
-      uv.push(x / W, (z * s - c * y) / H);
+    var gw = L.gw, gh = L.gh, cells = L.cells, n = gw * gh;
+    var hgt = new Float32Array(n);
+    for (var q = 0; q < n; q++) hgt[q] = heightOf(L, cells[q]);
+    function hAt(i, j) { return hgt[j * gw + i]; }
+    function zOf(row) { return row * st / s; }
+    function vOf(z, y) { return (z * s - c * y) / H; }
+
+    // Per cell: the row of the south front of the block it belongs to,
+    // whether the original camera saw its top, and (if not) which row to
+    // borrow ground from.
+    var front = new Int32Array(n), vis = new Uint8Array(n), src = new Int32Array(n);
+    for (var i = 0; i < gw; i++) {
+      var M = Infinity;   // Highest screen line covered by anything further south.
+      for (var j = gh - 1; j >= 0; j--) {
+        var k = j * gw + i, h = hgt[k];
+        if (j === gh - 1 || hgt[k + gw] < h) front[k] = j;
+        else if (hgt[k + gw] === h) front[k] = front[k + gw];
+        else front[k] = j;
+        vis[k] = (zOf(j + 0.5) * s - c * h) < M ? 1 : 0;
+        M = Math.min(M, zOf(j) * s - c * h);
+      }
+      var a = -1;
+      for (j = 0; j < gh; j++) {
+        k = j * gw + i;
+        if (vis[k]) { a = -1; src[k] = j; continue; }
+        if (a < 0) a = j;
+        var m = 2 * a - 1 - j;
+        if (m < 0 || !vis[m * gw + i]) m = a - 1;
+        src[k] = m >= 0 ? m : j;
+      }
+    }
+
+    function vert(x, y, z, u, v, nx, ny, nz) {
+      pos.push(x, y, z); nrm.push(nx, ny, nz); uv.push(u, v);
       return pos.length / 3 - 1;
     }
-    function quad(a, b, cc, d, nx, ny, nz) {
-      var i0 = vert(a[0], a[1], a[2], nx, ny, nz), i1 = vert(b[0], b[1], b[2], nx, ny, nz);
-      var i2 = vert(cc[0], cc[1], cc[2], nx, ny, nz), i3 = vert(d[0], d[1], d[2], nx, ny, nz);
+    // Corners in order, each [x, y, z, u, v].
+    function quad(p, nx, ny, nz) {
+      var i0 = vert(p[0][0], p[0][1], p[0][2], p[0][3], p[0][4], nx, ny, nz);
+      var i1 = vert(p[1][0], p[1][1], p[1][2], p[1][3], p[1][4], nx, ny, nz);
+      var i2 = vert(p[2][0], p[2][1], p[2][2], p[2][3], p[2][4], nx, ny, nz);
+      var i3 = vert(p[3][0], p[3][1], p[3][2], p[3][3], p[3][4], nx, ny, nz);
       idx.push(i0, i1, i2, i0, i2, i3);
     }
-    var gw = L.gw, gh = L.gh, cells = L.cells;
-    function hAt(i, j) { return heightOf(L, cells[j * gw + i]); }
-    var zOf = function (row) { return row * st / s; };
-    for (var j = 0; j < gh; j++) {
-      var z0 = zOf(j), z1 = zOf(j + 1);
-      // Tops.
-      var i = 0;
-      while (i < gw) {
-        var h = hAt(i, j), i1 = i + 1;
-        while (i1 < gw && hAt(i1, j) === h) i1++;
-        var x0 = i * st, x1 = i1 * st;
-        quad([x0, h, z0], [x0, h, z1], [x1, h, z1], [x1, h, z0], 0, 1, 0);
-        i = i1;
+    function seen(x, y, z) { return [x, y, z, x / W, vOf(z, y)]; }
+
+    for (var j2 = 0; j2 < gh; j2++) {
+      var z0 = zOf(j2), z1 = zOf(j2 + 1);
+      // Tops: runs of equal height that the original camera saw...
+      var ii = 0;
+      while (ii < gw) {
+        var kk = j2 * gw + ii, h2 = hgt[kk];
+        if (!vis[kk]) {
+          // ...and hidden cells one by one, with mirrored ground.
+          var sr = src[kk], hs = hgt[sr * gw + ii], xa = ii * st, xb = xa + st;
+          var va = vOf(zOf(sr + 1), hs), vb = vOf(zOf(sr), hs);
+          quad([[xa, h2, z0, xa / W, va], [xa, h2, z1, xa / W, vb], [xb, h2, z1, xb / W, vb], [xb, h2, z0, xb / W, va]], 0, 1, 0);
+          ii++;
+          continue;
+        }
+        var i1 = ii + 1;
+        while (i1 < gw && hgt[j2 * gw + i1] === h2 && vis[j2 * gw + i1]) i1++;
+        var x0 = ii * st, x1 = i1 * st;
+        quad([seen(x0, h2, z0), seen(x0, h2, z1), seen(x1, h2, z1), seen(x1, h2, z0)], 0, 1, 0);
+        ii = i1;
       }
-      // Walls between this row and the next (facing +z or -z).
-      if (j + 1 < gh) {
-        i = 0;
-        while (i < gw) {
-          var ha = hAt(i, j), hb = hAt(i, j + 1);
-          if (ha === hb) { i++; continue; }
-          var k = i + 1;
-          while (k < gw && hAt(k, j) === ha && hAt(k, j + 1) === hb) k++;
-          var lo = Math.min(ha, hb), hi = Math.max(ha, hb), xa = i * st, xb = k * st;
-          var nz = ha > hb ? 1 : -1;
-          quad([xa, lo, z1], [xb, lo, z1], [xb, hi, z1], [xa, hi, z1], 0, 0, nz);
-          i = k;
+      // Walls between this row and the next.
+      if (j2 + 1 < gh) {
+        ii = 0;
+        while (ii < gw) {
+          var ha = hAt(ii, j2), hb = hAt(ii, j2 + 1);
+          if (ha === hb) { ii++; continue; }
+          var e = ii + 1;
+          while (e < gw && hAt(e, j2) === ha && hAt(e, j2 + 1) === hb) e++;
+          var lo = Math.min(ha, hb), hi = Math.max(ha, hb), wa = ii * st, wb = e * st;
+          if (ha > hb) {
+            // Faces south: the original camera saw it.
+            quad([seen(wa, lo, z1), seen(wb, lo, z1), seen(wb, hi, z1), seen(wa, hi, z1)], 0, 0, 1);
+          } else {
+            // Faces north: use the same block's south front.
+            var zf = zOf(front[(j2 + 1) * gw + ((ii + e) >> 1)] + 1);
+            quad([[wa, lo, z1, wa / W, vOf(zf, lo)], [wb, lo, z1, wb / W, vOf(zf, lo)],
+                  [wb, hi, z1, wb / W, vOf(zf, hi)], [wa, hi, z1, wa / W, vOf(zf, hi)]], 0, 0, -1);
+          }
+          ii = e;
         }
       }
-      // Walls between columns (facing +x or -x).
-      for (i = 0; i + 1 < gw; i++) {
-        var hl = hAt(i, j), hr = hAt(i + 1, j);
+      // East and west walls: the south front continued round the corner.
+      for (ii = 0; ii + 1 < gw; ii++) {
+        var hl = hAt(ii, j2), hr = hAt(ii + 1, j2);
         if (hl === hr) continue;
-        var xw = (i + 1) * st, lo2 = Math.min(hl, hr), hi2 = Math.max(hl, hr);
-        quad([xw, lo2, z0], [xw, lo2, z1], [xw, hi2, z1], [xw, hi2, z0], hl > hr ? 1 : -1, 0, 0);
+        var xw = (ii + 1) * st, lo2 = Math.min(hl, hr), hi2 = Math.max(hl, hr);
+        var tall = hl > hr ? ii : ii + 1, dir = hl > hr ? -1 : 1;
+        var zf2 = zOf(front[j2 * gw + tall] + 1);
+        var u0 = (xw + dir * Math.max(0, zf2 - z0)) / W, u1 = (xw + dir * Math.max(0, zf2 - z1)) / W;
+        quad([[xw, lo2, z0, u0, vOf(zf2, lo2)], [xw, lo2, z1, u1, vOf(zf2, lo2)],
+              [xw, hi2, z1, u1, vOf(zf2, hi2)], [xw, hi2, z0, u0, vOf(zf2, hi2)]], hl > hr ? 1 : -1, 0, 0);
       }
     }
     var g = new THREE.BufferGeometry();
@@ -503,7 +563,8 @@
       tz = (v[1] + v[3] / 2) / L.sin;
     }
     var desired;
-    if (Module.psycho3DCam === 'chase' && dude) {
+    var fp = Module.psycho3DCam === 'first';
+    if ((Module.psycho3DCam === 'chase' || fp) && dude) {
       // The camera keeps its own heading. With the mouse in use it turns
       // only while the cursor is held towards an edge, so aiming at the
       // cursor never drags the camera (and the aim) round in a loop. With
@@ -520,7 +581,13 @@
         camYaw += diff * Math.min(1, dt * 4);
       }
       var a = camYaw * Math.PI / 180, fx = Math.cos(a), fz = -Math.sin(a);
-      desired = { px: tx - fx * 250, py: ty + 175, pz: tz - fz * 250, lx: tx + fx * 110, ly: ty + 25, lz: tz + fz * 110 };
+      if (fp) {
+        // Eyes of the player's own model, looking slightly down.
+        var eye = ty + (dude.height || 40) * 0.92;
+        desired = { px: tx + fx * 4, py: eye, pz: tz + fz * 4, lx: tx + fx * 300, ly: eye - 40, lz: tz + fz * 300 };
+      } else {
+        desired = { px: tx - fx * 250, py: ty + 175, pz: tz - fz * 250, lx: tx + fx * 110, ly: ty + 25, lz: tz + fz * 110 };
+      }
     } else {
       camYaw = null;
       // The original looks north, tilted down at the level's view angle.
@@ -529,9 +596,11 @@
     }
     if (!camState) camState = desired;
     else {
-      var k = Module.psycho3DCam === 'chase' ? 0.18 : 0.35;
+      var k = fp ? 0.6 : (Module.psycho3DCam === 'chase' ? 0.18 : 0.35);
       for (var key in desired) camState[key] += (desired[key] - camState[key]) * k;
     }
+    var near = fp && dude ? 2 : 10;
+    if (camera.near !== near) { camera.near = near; camera.fov = fp && dude ? 70 : 40; camera.updateProjectionMatrix(); }
     camera.position.set(camState.px, camState.py, camState.pz);
     camera.lookAt(camState.lx, camState.ly, camState.lz);
     camera.updateMatrixWorld();
@@ -617,9 +686,24 @@
       if (!it.numTris || !it.pts) continue;
       if (it.classId === fr.dudeClass && !(it.flags & 4) && !dude) dude = it;
       if (used >= meshPool.length) meshPool.push(newModelMesh());
+      meshPool[used]._thing = it.thing;
       place(meshPool[used++], it);
     }
     for (var u = used; u < meshPool.length; u++) meshPool[u].visible = false;
+    if (dude) {
+      // Height of the player's model (for the first-person eye line).
+      var dg = meshPool[0] && geometryFor(dude.pts, dude.numPts, dude.tris, dude.numTris, dude.colors);
+      if (dg) {
+        if (!dg.boundingBox) dg.computeBoundingBox();
+        var bb = dg.boundingBox, m = dude.m, top = -Infinity;
+        [bb.min, bb.max].forEach(function (p1) { [bb.min, bb.max].forEach(function (p2) { [bb.min, bb.max].forEach(function (p3) {
+          top = Math.max(top, m[4] * p1.x + m[5] * p2.y + m[6] * p3.z + m[7]);
+        }); }); });
+        dude.height = Math.max(20, Math.min(120, top));
+      }
+      if (Module.psycho3DCam === 'first')
+        for (var h3 = 0; h3 < used; h3++) if (meshPool[h3]._thing === dude.thing) meshPool[h3].visible = false;
+    }
 
     // Bodies painted into the background.
     if (fr.deadSerial !== deadSerial) {

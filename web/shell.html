@@ -106,7 +106,7 @@
   </div>
   <div class="opt" data-cam hidden><span>3D camera</span>
     <div class="seg" data-key="cam">
-      <button data-v="classic">Classic</button><button data-v="chase">Chase</button>
+      <button data-v="classic">Classic</button><button data-v="chase">Chase</button><button data-v="first">First person</button>
     </div>
   </div>
   <div class="opt"><span>Screen shape</span>
@@ -160,7 +160,7 @@
     if (saved.text === 'original') display.text = 'original';
     if (saved.chars === 'original') display.chars = 'original';
     if (saved.view === '3d') display.view = '3d';
-    if (saved.cam === 'chase') display.cam = 'chase';
+    if (saved.cam === 'chase' || saved.cam === 'first') display.cam = saved.cam;
   } catch (e) {}
   var playing = false, runningWidth = 0;
 
@@ -215,7 +215,9 @@
         ? (window.Module && Module.psycho3DFailed ? '3D needs WebGL, which this browser could not start.'
           : '3D: the level and its people drawn in 3D with sun and shadows. The game itself plays the same. Fire, explosions and gunshots light up the scene. The backs of buildings are still rough.')
         : '2D: the original view.';
-      if (lastKey === 'cam') hint = display.cam === 'chase'
+      if (lastKey === 'cam') hint = display.cam === 'first'
+        ? 'First person: through the player\'s eyes. With mouse aiming, hold the cursor near the left or right edge to turn.'
+        : display.cam === 'chase'
         ? 'Chase: the camera follows behind you and turns with you. With mouse aiming, hold the cursor near the left or right edge to turn.'
         : 'Classic: looks north like the original, tilted in 3D.';
       if (lastKey === 'art') hint = display.art === 'ai'

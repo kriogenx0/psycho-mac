@@ -131,7 +131,8 @@ still happens and nothing reads the HD one.
 
 Display > View switches between 2D (default) and 3D; Display > 3D camera
 picks Classic (looks north like the original, tilted at the level's own view
-angle) or Chase (behind the player). It is Phase 1 of a full 3D version: the
+angle), Chase (behind the player) or First person (from the player's eyes,
+with the player's own model hidden). It is Phase 1 of a full 3D version: the
 engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
 
 - POSTAL's people, weapons and items are already 3D models that the engine
@@ -146,7 +147,10 @@ engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
   terrain from it, with walls where heights change, and paints each vertex
   with the art pixel the original camera saw there (`y2d = sin * z - cos * y`).
   The AI-upscaled art is used when the private pack has it. Faces the 1997
-  view could not see (backs and sides of buildings) are stretched for now.
+  view could not see are filled in (phase 3): ground hidden behind a building
+  takes the ground just north of it, mirrored; north-facing walls repeat the
+  block's south front (found per cell by walking south to where the height
+  drops); east and west walls continue that front round the corner.
 - three.js (`web/three.module.min.js`, r170, MIT) draws it into `#canvas3d`,
   placed over the part of the screen where the level is shown, so the HUD
   stays 2D. A sun casts soft shadows from buildings and people. Palette fades
@@ -168,8 +172,7 @@ engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
 - The frame data goes to the page as a table of 32-bit values
   (`Module.psycho3DFrameRaw`), since EM_ASM takes at most 16 arguments.
 
-Planned next phases: proper building walls and roofs so the camera can look from any
-side, and a first-person camera; then a pass over every level and phones.
+Planned next phase: a pass over every level, speed tuning and phones.
 
 ## Controls and saves in the browser
 
