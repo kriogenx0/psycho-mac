@@ -118,8 +118,8 @@
       }).then(function (buf) {
         status('Unpacking…');
         untar(new Uint8Array(buf), GAME);
-        if (!exists(GAME + '/postal_plus.ini') && exists('/defaults/postal_plus.ini'))
-          FS.writeFile(GAME + '/postal_plus.ini', FS.readFile('/defaults/postal_plus.ini'));
+        if (!exists(GAME + '/POSTAL.INI') && exists('/defaults/POSTAL.INI'))
+          FS.writeFile(GAME + '/POSTAL.INI', FS.readFile('/defaults/POSTAL.INI'));
         FS.writeFile(marker, m.version);
         status('Saving to browser storage…');
         return sync(false).catch(function () {});
@@ -187,8 +187,8 @@
     status('Copying ' + wanted.length + ' files…');
     (function next() {
       if (done === wanted.length) {
-        if (!exists(GAME + '/postal_plus.ini') && exists('/defaults/postal_plus.ini'))
-          FS.writeFile(GAME + '/postal_plus.ini', FS.readFile('/defaults/postal_plus.ini'));
+        if (!exists(GAME + '/POSTAL.INI') && exists('/defaults/POSTAL.INI'))
+          FS.writeFile(GAME + '/POSTAL.INI', FS.readFile('/defaults/POSTAL.INI'));
         status('Saving to browser storage…');
         sync(false).catch(function () {}).then(function () { bar.style.display = 'none'; showState(); });
         return;
@@ -211,8 +211,8 @@
   });
 
   $('play').addEventListener('click', function () {
-    if (!exists(GAME + '/postal_plus.ini') && exists('/defaults/postal_plus.ini'))
-      FS.writeFile(GAME + '/postal_plus.ini', FS.readFile('/defaults/postal_plus.ini'));
+    if (!exists(GAME + '/POSTAL.INI') && exists('/defaults/POSTAL.INI'))
+      FS.writeFile(GAME + '/POSTAL.INI', FS.readFile('/defaults/POSTAL.INI'));
     $('loader').style.display = 'none';
     $('stage').style.display = 'block';
     $('canvas').focus();

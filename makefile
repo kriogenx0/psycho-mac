@@ -28,7 +28,7 @@ ifeq ($(EMSCRIPTEN),1)
              -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB \
              -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sINVOKE_RUN=0 \
              -sEXPORTED_RUNTIME_METHODS=FS,callMain -lidbfs.js \
-             --embed-file postal_plus.ini@/defaults/postal_plus.ini \
+             --embed-file postal_plus.ini@/defaults/POSTAL.INI \
              --shell-file web/shell.html
   CLIENTEXE := $(BINDIR)/psycho.html
 else ifeq ($(PANDORA),1)
