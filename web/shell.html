@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0b0c">
 <title>Psycho</title>
 <style>
   :root { --bg:#0b0b0c; --panel:#161618; --fg:#e8e6e3; --muted:#9a968f; --accent:#c8102e; --line:#2a2a2e; }
@@ -59,6 +63,10 @@
       <label class="btn" for="pick">Choose game folder</label>
       <input id="pick" type="file" webkitdirectory directory multiple>
     </div>
+  </div>
+  <div id="dl" style="display:none">
+    <p>The game data is a <b id="dl-size">large</b> download. It downloads once and then stays in this browser, so Wi&#8209;Fi is a good idea.</p>
+    <div class="row"><button id="dl-go">Download game data</button></div>
   </div>
   <div id="ready" style="display:none">
     <p>Game files found in this browser.</p>
@@ -231,10 +239,10 @@
       var marker = GAME + '/.psycho-pack';
       if (haveGame() && exists(marker) && FS.readFile(marker, { encoding: 'utf8' }) === m.version) return;
       $('need').style.display = 'none';
-      var bar = $('bar'); bar.style.display = 'block'; bar.value = 0;
-      status('Downloading game data…');
-      return fetch('data/' + m.file).then(function (r) {
+      return askToDownload(m).then(function () { return fetch('data/' + m.file); }).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
+        var bar = $('bar'); bar.style.display = 'block'; bar.value = 0;
+        status('Downloading game data…');
         var total = m.size || +r.headers.get('content-length') || 0, got = 0;
         var counted = r.body.pipeThrough(new TransformStream({
           transform: function (chunk, ctl) {
@@ -244,43 +252,83 @@
           }
         }));
         var stream = /\.gz$/.test(m.file) ? counted.pipeThrough(new DecompressionStream('gzip')) : counted;
-        return new Response(stream).arrayBuffer();
-      }).then(function (buf) {
-        status('Unpacking…');
-        untar(new Uint8Array(buf), GAME);
+        // Unpack while downloading instead of buffering the whole archive
+        // first: that saves a few hundred MB of peak memory, which matters
+        // on phones.
+        var sink = new TarSink(GAME), reader = stream.getReader();
+        return (function pump() {
+          return reader.read().then(function (c) { if (c.done) return; sink.push(c.value); return pump(); });
+        })();
+      }).then(function () {
         if (!exists(GAME + '/POSTAL.INI') && exists('/defaults/POSTAL.INI'))
           FS.writeFile(GAME + '/POSTAL.INI', FS.readFile('/defaults/POSTAL.INI'));
         FS.writeFile(marker, m.version);
         status('Saving to browser storage…');
         return sync(false).catch(function () {});
-      }).then(function () { bar.style.display = 'none'; });
+      }).then(function () { $('bar').style.display = 'none'; });
     });
   }
-  // Minimal ustar reader (regular files and directories, with GNU long names).
-  function untar(u8, dest) {
-    var off = 0, longName = null, dec = new TextDecoder();
-    function str(a, b) { var s = dec.decode(u8.subarray(a, b)); var i = s.indexOf('\0'); return i >= 0 ? s.slice(0, i) : s; }
-    while (off + 512 <= u8.length) {
-      if (u8[off] === 0) break;
-      var name = str(off, off + 100), size = parseInt(str(off + 124, off + 136).trim() || '0', 8);
-      var type = String.fromCharCode(u8[off + 156] || 48), prefix = str(off + 345, off + 500);
-      if (prefix) name = prefix + '/' + name;
-      var data = off + 512;
-      if (type === 'L') { longName = str(data, data + size); }
-      else {
-        if (longName) { name = longName; longName = null; }
-        name = name.replace(/^\.\//, '');
-        if (name && name.indexOf('..') < 0) {
-          var path = dest + '/' + name.replace(/\/$/, '');
-          if (type === '5') mkdirs(path);
-          else if (type === '0' || type === '\0') {
-            mkdirs(path.slice(0, path.lastIndexOf('/')));
-            FS.writeFile(path, u8.slice(data, data + size));
-          }
+  // On a phone or a metered connection, ask before the big download.
+  function askToDownload(m) {
+    var conn = navigator.connection || {};
+    var mobile = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || conn.saveData || conn.type === 'cellular';
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+    if (!mobile) return Promise.resolve();
+    if (m.size) $('dl-size').textContent = Math.round(m.size / 1048576) + ' MB';
+    $('dl').style.display = '';
+    status('');
+    return new Promise(function (res) {
+      $('dl-go').onclick = function () { $('dl').style.display = 'none'; res(); };
+    });
+  }
+  // Streaming ustar reader (regular files and directories, with GNU long
+  // names). Feed it chunks with push(); each file is written once complete.
+  function TarSink(dest) {
+    var chunks = [], avail = 0, entry = null, longName = null, done = false, dec = new TextDecoder();
+    function take(n) {
+      var out = new Uint8Array(n), o = 0;
+      while (o < n) {
+        var c = chunks[0], k = Math.min(c.length, n - o);
+        out.set(c.subarray(0, k), o); o += k;
+        if (k === c.length) chunks.shift(); else chunks[0] = c.subarray(k);
+      }
+      avail -= n;
+      return out;
+    }
+    function str(h, a, b) { var t = dec.decode(h.subarray(a, b)); var i = t.indexOf('\0'); return i >= 0 ? t.slice(0, i) : t; }
+    function file(e, data) {
+      if (e.type === 'L') { longName = str(data, 0, data.length); return; }
+      var name = longName || e.name; longName = null;
+      name = name.replace(/^\.\//, '');
+      if (!name || name.indexOf('..') >= 0) return;
+      var path = dest + '/' + name.replace(/\/$/, '');
+      if (e.type === '5') mkdirs(path);
+      else if (e.type === '0' || e.type === '\0') {
+        mkdirs(path.slice(0, path.lastIndexOf('/')));
+        FS.writeFile(path, data);
+      }
+    }
+    this.push = function (chunk) {
+      if (done) return;
+      chunks.push(chunk); avail += chunk.length;
+      for (;;) {
+        if (!entry) {
+          if (avail < 512) return;
+          var h = take(512);
+          if (h[0] === 0) { done = true; chunks = []; return; }
+          var name = str(h, 0, 100), prefix = str(h, 345, 500);
+          entry = { name: prefix ? prefix + '/' + name : name,
+                    size: parseInt(str(h, 124, 136).trim() || '0', 8),
+                    type: String.fromCharCode(h[156] || 48) };
+          entry.padded = Math.ceil(entry.size / 512) * 512;
+        } else {
+          if (avail < entry.padded) return;
+          var d = take(entry.padded);
+          file(entry, entry.size === entry.padded ? d : d.subarray(0, entry.size));
+          entry = null;
         }
       }
-      off = data + Math.ceil(size / 512) * 512;
-    }
+    };
   }
 
   window.Module = {
@@ -364,6 +412,7 @@
   $('canvas').addEventListener('click', function () { $('canvas').focus(); });
 })();
 </script>
+<script src="touch.js"></script>
 {{{ SCRIPT }}}
 </body>
 </html>
