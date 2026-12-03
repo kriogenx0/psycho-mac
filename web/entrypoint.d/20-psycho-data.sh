@@ -12,11 +12,17 @@ OUT=/usr/share/nginx/html/data
 mkdir -p "$OUT"
 NAME=$(basename "$PSYCHO_DATA_URL")
 echo "psycho: downloading game data pack $NAME"
+# A failed download must not stop nginx: the page falls back to the folder picker.
 if [ -n "$PSYCHO_DATA_KEY_ID" ]; then
     curl -fsS --retry 3 --aws-sigv4 "aws:amz:${PSYCHO_DATA_REGION:-us-east-1}:s3" \
-         --user "$PSYCHO_DATA_KEY_ID:$PSYCHO_DATA_SECRET" -o "$OUT/$NAME" "$PSYCHO_DATA_URL"
+         --user "$PSYCHO_DATA_KEY_ID:$PSYCHO_DATA_SECRET" -o "$OUT/$NAME" "$PSYCHO_DATA_URL" || FAILED=1
 else
-    curl -fsS --retry 3 -o "$OUT/$NAME" "$PSYCHO_DATA_URL"
+    curl -fsS --retry 3 -o "$OUT/$NAME" "$PSYCHO_DATA_URL" || FAILED=1
+fi
+if [ -n "$FAILED" ]; then
+    echo "psycho: could not download the data pack (check PSYCHO_DATA_* settings); serving without it"
+    rm -f "$OUT/$NAME" "$OUT/manifest.json"
+    exit 0
 fi
 SIZE=$(wc -c < "$OUT/$NAME" | tr -d ' ')
 SUM=$(sha256sum "$OUT/$NAME" | cut -c1-16)

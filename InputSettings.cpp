@@ -277,6 +277,13 @@ int16_t CInputSettings::LoadPrefs(
 
 	pPrefs->GetVal("Input", "UseMouse", m_sUseMouse, &m_sUseMouse);
 	pPrefs->GetVal("Input", "UseNewMouse", m_sUseNewMouse, &m_sUseNewMouse);
+#ifdef __EMSCRIPTEN__
+	// Psycho: mouse steering re-centres the cursor every frame (SDL_WarpMouse),
+	// which browsers don't allow, so the player would spin in circles. Play with
+	// the keyboard (twin-stick) controls in the browser.
+	m_sUseMouse = FALSE;
+	m_sUseNewMouse = FALSE;
+#endif
 
 
 	pPrefs->GetVal("Input", "UseJoystick", m_sUseJoy, &m_sUseJoy);
