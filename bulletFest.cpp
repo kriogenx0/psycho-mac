@@ -134,6 +134,7 @@
 // Postal headers.
 //////////////////////////////////////////////////////////////////////////////
 #include "bulletFest.h"
+#include "web3d.h"
 #include "AnimThing.h"
 #include "SampleMaster.h"
 #include "reality.h"
@@ -818,6 +819,11 @@ bool CBulletFest::Fire(			// Returns true if a hit, false otherwise.
 		*psY		= fPosY;
 		*psZ		= fPosZ;
 		}
+
+#ifdef __EMSCRIPTEN__
+	// Psycho: the 3D view draws the shot as a tracer with a muzzle flash.
+	rspWeb3DNoteShot(sX, sY, sZ, *psX, *psY, *psZ);
+#endif
 
 	if (bTracer == true)
 		{

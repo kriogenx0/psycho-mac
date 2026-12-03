@@ -155,9 +155,20 @@ engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
   height and passes the realm point to `psycho3d_set_aim()`; `GetLocalInput()`
   (input.cpp) aims there instead of mapping the 2D cursor.
 - Recording only runs while the 3D view is on (`psycho3d_enable()`).
+- Effects (phase 2): every 2D sprite the scene draws that belongs to a thing
+  (fire, explosions, smoke, sparks, muzzle flashes; not level layers or the
+  blob shadows) is recorded with a plain 8-bit copy of its image (and alpha
+  mask), cached per level, and drawn as a billboard at its thing's realm
+  position. `CBulletFest::Fire()` reports each shot's start and hit point,
+  drawn as a short tracer. Up to 8 point lights follow explosions, gunshots,
+  rockets and fire (one per neighbourhood), nearest the player first.
+- Chase camera keeps its own heading: with the mouse it turns only while the
+  cursor is held towards the left or right edge; with the keyboard it swings
+  in behind the player.
+- The frame data goes to the page as a table of 32-bit values
+  (`Module.psycho3DFrameRaw`), since EM_ASM takes at most 16 arguments.
 
-Planned next phases: effects (fire, explosions, bullets, blood) and their
-lights in 3D; proper building walls and roofs so the camera can look from any
+Planned next phases: proper building walls and roofs so the camera can look from any
 side, and a first-person camera; then a pass over every level and phones.
 
 ## Controls and saves in the browser

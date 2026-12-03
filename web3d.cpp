@@ -30,6 +30,7 @@
 #include "thing.h"
 #include "Thing3d.h"
 #include "web3d.h"
+#include <map>
 
 // The page reads these structures straight out of wasm memory.
 #include <stddef.h>
@@ -81,10 +82,128 @@ bool rspWeb3DEnabled(void)
 static int32_t	ms_alView[6];	// Scene x, y, w, h of the 2D view just drawn, and its x, y on screen.
 static int32_t	ms_lLevelSerial	= 0;
 
+// 2D effects (fire, explosions, smoke, sparks...) as the page draws them:
+// a billboard of the sprite's pixels, anchored at its thing's realm position.
+static void ThingPos(CSprite* pspr, CRealm* prealm, float* pfPos);
+
+struct Web3DSprite
+	{
+	uint32_t	pixels;		// Palette indices, w * h bytes, 0 = transparent.
+	int32_t	w, h;
+	float		pos[3];		// Realm position of the owning thing (or derived from the 2D spot).
+	int32_t	offX, offY;	// Image's top-left relative to where that position is drawn in 2D.
+	int32_t	alpha;		// 0..255.
+	int32_t	classId;		// Owning thing's class (-1 if none).
+	int32_t	thing;		// Owning thing's instance id.
+	uint32_t	mask;			// Alpha mask, w * h bytes (0 = see-through, 255 = solid), or 0.
+	};
+#define WEB3D_MAX_SPRITES	1024
+static Web3DSprite	ms_aSprites[WEB3D_MAX_SPRITES];
+static int32_t		ms_lNumSprites	= 0;
+static int16_t		ms_sMapX	= 0, ms_sMapY	= 0;
+
+// Plain 8-bit copies of the sprite images (most are RLE FSPR8), per level.
+struct Web3DPixels { int16_t w, h; U8* p; };
+static std::map<const RImage*, Web3DPixels>	ms_mapPixels;
+
+static void ForgetPixels(void)
+	{
+	for (auto& it : ms_mapPixels)
+		free(it.second.p);
+	ms_mapPixels.clear();
+	}
+
+static U8* PixelsOf(RImage* pim)
+	{
+	auto it = ms_mapPixels.find(pim);
+	if (it != ms_mapPixels.end() && it->second.w == pim->m_sWidth && it->second.h == pim->m_sHeight)
+		return it->second.p;
+	if (it != ms_mapPixels.end())
+		{
+		free(it->second.p);
+		ms_mapPixels.erase(it);
+		}
+	int16_t	sW	= pim->m_sWidth, sH = pim->m_sHeight;
+	if (sW <= 0 || sH <= 0 || sW > 1024 || sH > 1024 || ms_mapPixels.size() > 4096)
+		return NULL;
+	RImage	im;
+	if (im.CreateImage(sW, sH, RImage::BMP8) != 0)
+		return NULL;
+	memset(im.m_pData, 0, im.m_ulSize);
+	if (pim->m_type == RImage::FSPR8)
+		rspBlit(pim, &im, 0, 0, NULL);
+	else if (pim->m_type == RImage::BMP8)
+		rspBlitT(0, pim, &im, 0, 0, 0, 0, sW, sH, NULL, NULL);
+	else
+		return NULL;
+	U8*	p	= (U8*)malloc((size_t)sW * sH);
+	if (!p)
+		return NULL;
+	for (int16_t y = 0; y < sH; y++)
+		memcpy(p + (size_t)y * sW, im.m_pData + (size_t)y * im.m_lPitch, sW);
+	ms_mapPixels[pim]	= { sW, sH, p };
+	return p;
+	}
+
+void rspWeb3DNoteSprite(CSprite2* ps2, int16_t sDstX, int16_t sDstY)
+	{
+	if (!ms_bEnabled || !ps2->m_pImage || ms_lNumSprites >= WEB3D_MAX_SPRITES)
+		return;
+	// Level art layers (buildings drawn over people) are already in the terrain.
+	if (ps2->m_sInFlags & (CSprite::InAlpha | CSprite::InOpaque))
+		return;
+	CSprite*	psprTop	= ps2;
+	while (psprTop->m_psprParent)
+		psprTop	= psprTop->m_psprParent;
+	CThing*	pthing	= psprTop->m_pthing;
+	if (!pthing || pthing->GetClassID() == CThing::CHoodID)
+		return;
+	// Characters' blob shadows: the 3D view has real shadows.
+	CThing3d*	pt3	= dynamic_cast<CThing3d*>(pthing);
+	if (pt3 && (CSprite*)ps2 == (CSprite*)&pt3->m_spriteShadow)
+		return;
+	U8*	p	= PixelsOf(ps2->m_pImage);
+	if (!p)
+		return;
+	Web3DSprite*	pspr	= &ms_aSprites[ms_lNumSprites++];
+	pspr->pixels	= (uint32_t)(uintptr_t)p;
+	pspr->w			= ps2->m_pImage->m_sWidth;
+	pspr->h			= ps2->m_pImage->m_sHeight;
+	ThingPos(psprTop, ms_prealm, pspr->pos);
+	// Where the engine draws that position, in scene coordinates.
+	int16_t	sRot	= ms_prealm && ms_prealm->m_phood ? ms_prealm->m_phood->GetRealmRotX() : 45;
+	double	dPX	= pspr->pos[0];
+	double	dPY	= SINQ[sRot] * pspr->pos[2] - COSQ[sRot] * pspr->pos[1];
+	pspr->offX		= (int32_t)(ps2->m_sX2 + sDstX + ms_sMapX - dPX);
+	pspr->offY		= (int32_t)(ps2->m_sY2 + sDstY + ms_sMapY - dPY);
+	pspr->alpha		= ps2->m_sAlphaLevel;
+	pspr->classId	= pthing->GetClassID();
+	pspr->thing		= pthing->GetInstanceID();
+	pspr->mask		= 0;
+	if (ps2->m_pimAlpha && ps2->m_pimAlpha->m_sWidth == pspr->w && ps2->m_pimAlpha->m_sHeight == pspr->h)
+		pspr->mask	= (uint32_t)(uintptr_t)PixelsOf(ps2->m_pimAlpha);
+	}
+
+// Shots: start and end of each bullet path since the last frame.
+#define WEB3D_MAX_SHOTS	256
+static float		ms_afShots[WEB3D_MAX_SHOTS * 6];
+static int32_t		ms_lNumShots	= 0;
+
+void rspWeb3DNoteShot(int16_t sX, int16_t sY, int16_t sZ, int16_t sX2, int16_t sY2, int16_t sZ2)
+	{
+	if (!ms_bEnabled || ms_lNumShots >= WEB3D_MAX_SHOTS)
+		return;
+	float*	pf	= &ms_afShots[ms_lNumShots++ * 6];
+	pf[0] = sX; pf[1] = sY; pf[2] = sZ; pf[3] = sX2; pf[4] = sY2; pf[5] = sZ2;
+	}
+
 void rspWeb3DBeginScene(CHood* phood, int16_t sX, int16_t sY, int16_t sW, int16_t sH, int16_t sDstX, int16_t sDstY)
 	{
 	ms_alView[4]	= sDstX;
 	ms_alView[5]	= sDstY;
+	ms_sMapX	= sX - sDstX;
+	ms_sMapY	= sY - sDstY;
+	ms_lNumSprites	= 0;
 	ms_alView[0]	= sX;
 	ms_alView[1]	= sY;
 	ms_alView[2]	= sW;
@@ -99,6 +218,7 @@ void rspWeb3DBeginScene(CHood* phood, int16_t sX, int16_t sY, int16_t sW, int16_
 			ms_phoodDead	= phood;
 			ms_lNumDead		= 0;
 			ms_lLevelSerial++;
+			ForgetPixels();
 			ms_lDeadSerial++;
 			}
 		}
@@ -265,18 +385,36 @@ bool rspWeb3DAim(double* pdX, double* pdY, double* pdZ)
 	return true;
 	}
 
+// Classes whose effects give off light: explosions, fire and rockets.
+static const int32_t	s_alGlow[]	=
+	{
+	CThing::CExplodeID, CThing::CFireID, CThing::CFireballID, CThing::CNapalmID,
+	CThing::CFirebombID, CThing::CFirefragID, CThing::CFirestreamID,
+	CThing::CRocketID, CThing::CHeatseekerID, CThing::CDynamiteID
+	};
+
 // Called from rspPresentFrame() once per frame.
 void rspWeb3DFrame(const void* pvPalette, int lW, int lH)
 	{
-	if (ms_bEnabled && EM_ASM_INT({ return Module.psycho3DFrame ? 1 : 0; }))
+	if (ms_bEnabled && EM_ASM_INT({ return Module.psycho3DFrameRaw ? 1 : 0; }))
 		{
 		const bool	bFresh	= ms_u32ItemsFrame == ms_u32Frame && ms_prealm != NULL;
-		EM_ASM({ Module.psycho3DFrame({ fresh: $0, items: $1, numItems: $2, dead: $3, numDead: $4,
-				deadSerial: $5, levelSerial: $6, view: $7, palette: $8, itemSize: $9, dudeClass: $10, frameW: $11, frameH: $12, hood: $13 }); },
-			bFresh ? 1 : 0,
-			ms_aItems, bFresh ? ms_lNumItems : 0,
-			ms_aDead, ms_lNumDead, ms_lDeadSerial, ms_lLevelSerial,
-			ms_alView, pvPalette, (int)sizeof (Web3DItem), (int)CThing::CDudeID, lW, lH, ms_phoodDead);
+		// Too many values for EM_ASM's arguments: hand over a table.
+		static uint32_t	s_au32[21];
+		const uint32_t	au32[21]	=
+			{
+			bFresh ? 1u : 0u,
+			(uint32_t)(uintptr_t)ms_aItems, (uint32_t)(bFresh ? ms_lNumItems : 0),
+			(uint32_t)(uintptr_t)ms_aDead, (uint32_t)ms_lNumDead, (uint32_t)ms_lDeadSerial, (uint32_t)ms_lLevelSerial,
+			(uint32_t)(uintptr_t)ms_alView, (uint32_t)(uintptr_t)pvPalette, (uint32_t)sizeof (Web3DItem), (uint32_t)CThing::CDudeID,
+			(uint32_t)lW, (uint32_t)lH, (uint32_t)(uintptr_t)ms_phoodDead,
+			(uint32_t)(uintptr_t)ms_aSprites, (uint32_t)(bFresh ? ms_lNumSprites : 0), (uint32_t)sizeof (Web3DSprite),
+			(uint32_t)(uintptr_t)ms_afShots, (uint32_t)ms_lNumShots,
+			(uint32_t)(uintptr_t)s_alGlow, (uint32_t)(sizeof (s_alGlow) / sizeof (s_alGlow[0]))
+			};
+		memcpy(s_au32, au32, sizeof (au32));
+		EM_ASM({ Module.psycho3DFrameRaw($0); }, s_au32);
+		ms_lNumShots	= 0;
 		}
 	ms_u32Frame++;
 	}

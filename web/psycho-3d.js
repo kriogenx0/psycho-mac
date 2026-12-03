@@ -34,7 +34,8 @@
   var hdManifest = null;
   var level = null;        // { rotX, sin, cos, scaleH, scale3d, name, grid... }
   var camState = null;     // smoothed camera
-  var mouse = { x: 0, y: 0, inside: false };
+  var camYaw = null, camYawTime = 0;
+  var mouse = { x: 0, y: 0, inside: false, t: 0 };
   var lastFrame = null;
   var enabled = false;
 
@@ -112,11 +113,12 @@
     sun.shadow.radius = 3;
     scene.add(sun);
     scene.add(sun.target);
+    initEffects();
 
     // The game canvas gets every mouse event (the 3D canvas ignores them);
     // remember where the cursor is to aim through the 3D view.
     var gc = document.getElementById('canvas');
-    function onMove(ev) { mouse.x = ev.clientX; mouse.y = ev.clientY; mouse.inside = true; }
+    function onMove(ev) { if (document.pointerLockElement) return; mouse.x = ev.clientX; mouse.y = ev.clientY; mouse.inside = true; mouse.t = performance.now(); }
     gc.addEventListener('mousemove', onMove, true);
     gc.addEventListener('mousedown', onMove, true);
     gc.addEventListener('mouseleave', function () { mouse.inside = false; }, true);
@@ -359,7 +361,134 @@
     geoCache.forEach(function (g) { g.dispose(); });
     geoCache.clear();
     camState = null;
+    camYaw = null;
+    clearSprites();
     return true;
+  }
+
+  // ---- Effects ----------------------------------------------------------
+  // 2D effect sprites (fire, explosions, smoke, sparks, blood spray) become
+  // billboards at their thing's realm position, drawn with the same pixels.
+  // Explosions, fire, rockets and gunshots light the scene around them.
+  var spriteTex = new Map(), spritePool = [], lights = [], tracer = null, shots = [];
+  var MAX_LIGHTS = 8;
+
+  function initEffects() {
+    for (var i = 0; i < MAX_LIGHTS; i++) {
+      var l = new THREE.PointLight(0xffa040, 0, 360, 1.25);
+      l.castShadow = false;
+      scene.add(l);
+      lights.push(l);
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(512 * 6), 3));
+    g.setDrawRange(0, 0);
+    tracer = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xfff0a0, transparent: true, opacity: 0.85 }));
+    tracer.frustumCulled = false;
+    scene.add(tracer);
+  }
+
+  function clearSprites() {
+    spriteTex.forEach(function (m) { m.map.dispose(); m.dispose(); });
+    spriteTex.clear();
+    shots = [];
+  }
+
+  function spriteMaterial(ptr, w, h, mask) {
+    var key = ptr + ':' + w + 'x' + h + ':' + mask + ':' + palGen;
+    var m = spriteTex.get(key);
+    if (m) return m;
+    var src = HEAPU8, data = new Uint8Array(w * h * 4);
+    for (var i = 0, n = w * h; i < n; i++) {
+      var c = src[ptr + i];
+      if (!c) continue;
+      data[i * 4] = refPal[c * 4 + 2]; data[i * 4 + 1] = refPal[c * 4 + 1]; data[i * 4 + 2] = refPal[c * 4]; data[i * 4 + 3] = mask ? src[mask + i] : 255;
+    }
+    var t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.flipY = true;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearFilter;
+    t.needsUpdate = true;
+    m = new THREE.SpriteMaterial({ map: t, transparent: true, alphaTest: 0.02, depthWrite: false, fog: true });
+    if (spriteTex.size > 3000) clearSprites();
+    spriteTex.set(key, m);
+    return m;
+  }
+
+  function updateEffects(fr, target) {
+    var glow = {};
+    for (var g = 0; g < fr.numGlow; g++) glow[HEAP32[(fr.glow >> 2) + g]] = g;
+    var sources = [], used = 0;
+    for (var i = 0; i < fr.numSprites; i++) {
+      var w = (fr.sprites + i * fr.spriteSize) >> 2, f = HEAPF32, n = HEAP32;
+      var ptr = n[w] >>> 0, sw = n[w + 1], sh = n[w + 2];
+      var x = f[w + 3], y = f[w + 4], z = f[w + 5], ox = n[w + 6], oy = n[w + 7], alpha = n[w + 8], cls = n[w + 9], mask = n[w + 11] >>> 0;
+      if (!ptr || sw <= 0 || sh <= 0) continue;
+      if (used >= spritePool.length) { var sp = new THREE.Sprite(); sp.renderOrder = 2; scene.add(sp); spritePool.push(sp); }
+      var s2 = spritePool[used++];
+      var mat = spriteMaterial(ptr, sw, sh, mask);
+      s2.material = mat;
+      mat.opacity = Math.max(0.15, Math.min(1, alpha / 255));
+      s2.position.set(x, y, z);
+      // The thing's 2D spot sits at (-ox, -oy) in the image.
+      s2.center.set(-ox / sw, 1 + oy / sh);
+      // 2D pixels above the spot stand for height (1 / cos of the view angle).
+      s2.scale.set(sw, sh / Math.max(level.cos, 0.3), 1);
+      s2.visible = true;
+      if (cls in glow) {
+        var gi = glow[cls];
+        // Centre of the flame or blast, a little above the ground.
+        var cy = y + Math.max(12, (-oy - sh / 2) / Math.max(level.cos, 0.3));
+        sources.push({ x: x, y: cy, z: z, kind: gi === 0 ? 'blast' : (gi >= 7 ? 'rocket' : 'fire') });
+      }
+    }
+    for (var u = used; u < spritePool.length; u++) spritePool[u].visible = false;
+
+    // Gunshots: a short tracer and a muzzle flash.
+    var now = performance.now();
+    for (var k = 0; k < fr.numShots; k++) {
+      var b = (fr.shots >> 2) + k * 6, F = HEAPF32;
+      shots.push({ t: now, a: [F[b], F[b + 1], F[b + 2]], b: [F[b + 3], F[b + 4], F[b + 5]] });
+    }
+    shots = shots.filter(function (s) { return now - s.t < 90; });
+    if (shots.length > 512) shots = shots.slice(-512);
+    var pos = tracer.geometry.attributes.position;
+    shots.forEach(function (s, j) {
+      pos.setXYZ(j * 2, s.a[0], s.a[1], s.a[2]);
+      pos.setXYZ(j * 2 + 1, s.b[0], s.b[1], s.b[2]);
+      if (j < 4) sources.push({ x: s.a[0], y: s.a[1], z: s.a[2], kind: 'muzzle' });
+    });
+    pos.needsUpdate = true;
+    tracer.geometry.setDrawRange(0, shots.length * 2);
+
+    // Light the strongest sources nearest the camera's target.
+    var RANK = { blast: 0, muzzle: 1, rocket: 2, fire: 3 };
+    sources.forEach(function (s) {
+      var dx = s.x - target.x, dz = s.z - target.z;
+      s.score = RANK[s.kind] * 1e6 + dx * dx + dz * dz;
+    });
+    sources.sort(function (a, b) { return a.score - b.score; });
+    // Many fire sprites burn side by side: one light per neighbourhood.
+    var picked = [];
+    for (var q = 0; q < sources.length && picked.length < MAX_LIGHTS; q++) {
+      var s3 = sources[q], near = false;
+      for (var r = 0; r < picked.length; r++) {
+        var p = picked[r], ddx = p.x - s3.x, ddz = p.z - s3.z;
+        if (ddx * ddx + ddz * ddz < 60 * 60) { near = true; break; }
+      }
+      if (!near) picked.push(s3);
+    }
+    var flick = 0.85 + 0.3 * Math.random();
+    lights.forEach(function (l, li) {
+      var s4 = picked[li];
+      if (!s4) { l.intensity = 0; return; }
+      l.position.set(s4.x, s4.y + 6, s4.z);
+      if (s4.kind === 'blast') { l.color.setHex(0xffc070); l.intensity = 2600; l.distance = 520; }
+      else if (s4.kind === 'muzzle') { l.color.setHex(0xffd890); l.intensity = 900 * flick; l.distance = 300; }
+      else if (s4.kind === 'rocket') { l.color.setHex(0xff9a40); l.intensity = 700 * flick; l.distance = 280; }
+      else { l.color.setHex(0xff8030); l.intensity = 800 * flick; l.distance = 340; }
+    });
   }
 
   // ---- Camera -----------------------------------------------------------
@@ -375,16 +504,32 @@
     }
     var desired;
     if (Module.psycho3DCam === 'chase' && dude) {
-      var a = rot * Math.PI / 180, fx = Math.cos(a), fz = -Math.sin(a);
+      // The camera keeps its own heading. With the mouse in use it turns
+      // only while the cursor is held towards an edge, so aiming at the
+      // cursor never drags the camera (and the aim) round in a loop. With
+      // the keyboard it swings in behind the player.
+      var now = performance.now(), dt = Math.min(0.1, (now - (camYawTime || now)) / 1000);
+      camYawTime = now;
+      if (camYaw === null) camYaw = rot;
+      var R = canvas._rect, mouseAiming = mouse.inside && now - mouse.t < 2500 && R;
+      if (mouseAiming) {
+        var nx = (mouse.x - R.left) / R.w * 2 - 1, dz = 0.45;
+        if (Math.abs(nx) > dz) camYaw -= Math.sign(nx) * (Math.abs(nx) - dz) / (1 - dz) * 150 * dt;
+      } else {
+        var diff = ((rot - camYaw) % 360 + 540) % 360 - 180;
+        camYaw += diff * Math.min(1, dt * 4);
+      }
+      var a = camYaw * Math.PI / 180, fx = Math.cos(a), fz = -Math.sin(a);
       desired = { px: tx - fx * 250, py: ty + 175, pz: tz - fz * 250, lx: tx + fx * 110, ly: ty + 25, lz: tz + fz * 110 };
     } else {
+      camYaw = null;
       // The original looks north, tilted down at the level's view angle.
       var e = Math.max(25, Math.min(75, L.rotX || 45)) * Math.PI / 180, d = 640;
       desired = { px: tx, py: ty + Math.sin(e) * d, pz: tz + Math.cos(e) * d, lx: tx, ly: ty, lz: tz };
     }
     if (!camState) camState = desired;
     else {
-      var k = Module.psycho3DCam === 'chase' ? 0.12 : 0.35;
+      var k = Module.psycho3DCam === 'chase' ? 0.18 : 0.35;
       for (var key in desired) camState[key] += (desired[key] - camState[key]) * k;
     }
     camera.position.set(camState.px, camState.py, camState.pz);
@@ -439,6 +584,15 @@
   }
 
   // ---- Frame ------------------------------------------------------------
+  // web3d.cpp hands over a table of 32-bit values, in this order.
+  var FRAME_FIELDS = ['fresh', 'items', 'numItems', 'dead', 'numDead', 'deadSerial', 'levelSerial', 'view', 'palette',
+    'itemSize', 'dudeClass', 'frameW', 'frameH', 'hood', 'sprites', 'numSprites', 'spriteSize',
+    'shots', 'numShots', 'glow', 'numGlow'];
+  Module.psycho3DFrameRaw = function (ptr) {
+    var fr = {}, b = ptr >> 2;
+    for (var i = 0; i < FRAME_FIELDS.length; i++) fr[FRAME_FIELDS[i]] = HEAP32[b + i];
+    Module.psycho3DFrame(fr);
+  };
   Module.psycho3DFrame = function (fr) {
     if (!enabled || !renderer) return;
     var gameW = fr.frameW, gameH = fr.frameH;
@@ -480,6 +634,7 @@
     }
 
     var target = updateCamera(fr, dude);
+    updateEffects(fr, target);
     updateAim(target);
     canvas.style.filter = fade < 0.99 ? 'brightness(' + fade.toFixed(3) + ')' : '';
     canvas.style.visibility = 'visible';

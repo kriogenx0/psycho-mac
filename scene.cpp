@@ -1516,6 +1516,10 @@ void CScene::Render(			// Returns nothing.
 				{
 				case CSprite::Standard2d:
 					{
+#ifdef __EMSCRIPTEN__
+					// Psycho: effects for the 3D view (web3d.cpp).
+					rspWeb3DNoteSprite((CSprite2*)pSprite, sDstX, sDstY);
+#endif
 		// ****TEMP****
 		if (g_bSceneDontBlit == false)
 		{

@@ -213,10 +213,10 @@
       root.querySelector('[data-cam]').hidden = display.view !== '3d';
       if (lastKey === 'view') hint = display.view === '3d'
         ? (window.Module && Module.psycho3DFailed ? '3D needs WebGL, which this browser could not start.'
-          : '3D: the level and its people drawn in 3D with sun and shadows. The game itself plays the same. Early version: effects such as fire and explosions are not in 3D yet.')
+          : '3D: the level and its people drawn in 3D with sun and shadows. The game itself plays the same. Fire, explosions and gunshots light up the scene. The backs of buildings are still rough.')
         : '2D: the original view.';
       if (lastKey === 'cam') hint = display.cam === 'chase'
-        ? 'Chase: the camera follows behind you and turns with you. With mouse aiming, hold the cursor left or right of centre to turn.'
+        ? 'Chase: the camera follows behind you and turns with you. With mouse aiming, hold the cursor near the left or right edge to turn.'
         : 'Classic: looks north like the original, tilted in 3D.';
       if (lastKey === 'art') hint = display.art === 'ai'
         ? 'AI enhanced: level backgrounds upscaled 2x with Real-ESRGAN. Effects and blood stay original.'
