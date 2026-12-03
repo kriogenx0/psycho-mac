@@ -3,3 +3,4 @@ bin-web/
 bin-dbg/
 tools/forge/__pycache__/
 .forge-tmp/
+__pycache__/
