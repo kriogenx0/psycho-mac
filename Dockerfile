@@ -14,5 +14,6 @@ RUN make EMSCRIPTEN=1 -j"$(nproc)" \
 
 FROM nginx:1.27-alpine
 COPY web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY web/entrypoint.d/ /docker-entrypoint.d/
 COPY --from=build /out/ /usr/share/nginx/html/
 EXPOSE 80

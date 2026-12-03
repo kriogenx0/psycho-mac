@@ -89,6 +89,70 @@
     status(haveGame() ? 'Ready.' : 'Waiting for game files.');
   }
 
+  // A private deployment can serve the owner's game data as data/<pack>.tar.gz
+  // (see web/entrypoint.d/20-psycho-data.sh). Download it once, unpack it into
+  // /game and keep it in IndexedDB, keyed by the pack's version.
+  function loadHostedPack() {
+    return fetch('data/manifest.json', { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) return null;
+      return r.json();
+    }, function () { return null; }).then(function (m) {
+      if (!m || !m.file) return;
+      var marker = GAME + '/.psycho-pack';
+      if (haveGame() && exists(marker) && FS.readFile(marker, { encoding: 'utf8' }) === m.version) return;
+      $('need').style.display = 'none';
+      var bar = $('bar'); bar.style.display = 'block'; bar.value = 0;
+      status('Downloading game data…');
+      return fetch('data/' + m.file).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        var total = m.size || +r.headers.get('content-length') || 0, got = 0;
+        var counted = r.body.pipeThrough(new TransformStream({
+          transform: function (chunk, ctl) {
+            got += chunk.length;
+            if (total) { bar.value = got / total; status('Downloading game data… ' + Math.round(100 * got / total) + '%'); }
+            ctl.enqueue(chunk);
+          }
+        }));
+        var stream = /\.gz$/.test(m.file) ? counted.pipeThrough(new DecompressionStream('gzip')) : counted;
+        return new Response(stream).arrayBuffer();
+      }).then(function (buf) {
+        status('Unpacking…');
+        untar(new Uint8Array(buf), GAME);
+        if (!exists(GAME + '/postal_plus.ini') && exists('/defaults/postal_plus.ini'))
+          FS.writeFile(GAME + '/postal_plus.ini', FS.readFile('/defaults/postal_plus.ini'));
+        FS.writeFile(marker, m.version);
+        status('Saving to browser storage…');
+        return sync(false).catch(function () {});
+      }).then(function () { bar.style.display = 'none'; });
+    });
+  }
+  // Minimal ustar reader (regular files and directories, with GNU long names).
+  function untar(u8, dest) {
+    var off = 0, longName = null, dec = new TextDecoder();
+    function str(a, b) { var s = dec.decode(u8.subarray(a, b)); var i = s.indexOf('\0'); return i >= 0 ? s.slice(0, i) : s; }
+    while (off + 512 <= u8.length) {
+      if (u8[off] === 0) break;
+      var name = str(off, off + 100), size = parseInt(str(off + 124, off + 136).trim() || '0', 8);
+      var type = String.fromCharCode(u8[off + 156] || 48), prefix = str(off + 345, off + 500);
+      if (prefix) name = prefix + '/' + name;
+      var data = off + 512;
+      if (type === 'L') { longName = str(data, data + size); }
+      else {
+        if (longName) { name = longName; longName = null; }
+        name = name.replace(/^\.\//, '');
+        if (name && name.indexOf('..') < 0) {
+          var path = dest + '/' + name.replace(/\/$/, '');
+          if (type === '5') mkdirs(path);
+          else if (type === '0' || type === '\0') {
+            mkdirs(path.slice(0, path.lastIndexOf('/')));
+            FS.writeFile(path, u8.slice(data, data + size));
+          }
+        }
+      }
+      off = data + Math.ceil(size / 512) * 512;
+    }
+  }
+
   window.Module = {
     canvas: $('canvas'),
     print: function (t) { console.log(t); },
@@ -97,8 +161,9 @@
       mkdirs(GAME); mkdirs(HOME);
       FS.mount(IDBFS, {}, GAME);
       FS.mount(IDBFS, {}, HOME);
-      sync(true).then(function () { engineReady = true; showState(); })
-        .catch(function (e) { engineReady = true; status('Browser storage unavailable: saves will not persist.', true); showState(); });
+      sync(true).catch(function () { status('Browser storage unavailable: saves will not persist.', true); })
+        .then(function () { engineReady = true; return loadHostedPack(); })
+        .then(showState, function (e) { status('Could not load the game data: ' + e, true); showState(); });
     }
   };
 
