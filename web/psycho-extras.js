@@ -724,7 +724,8 @@
     var play = $('play');
     if (!play || $('psx-controls-start')) return;
     var b = el('button', { id: 'psx-controls-start', class: 'ghost', text: 'Controls', onclick: openControls });
-    play.parentNode.insertBefore(b, play.nextSibling);
+    var links = $('start-links');   // Start page's small text links, when the page has them.
+    if (links) links.insertBefore(b, links.firstChild); else play.parentNode.insertBefore(b, play.nextSibling);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addStartButton); else addStartButton();
   resumeOnLoad();

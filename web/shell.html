@@ -25,9 +25,28 @@
   /* 3D view (web/psycho-3d.js): placed over the level part of the screen. */
   #canvas3d { position:absolute; display:block; pointer-events:none; visibility:hidden; }
   .opt[hidden] { display:none; }
-  #hud { position:absolute; right:8px; top:8px; display:flex; gap:6px; opacity:.35; transition:opacity .2s; }
-  #hud:hover, #hud:focus-within { opacity:1; }
-  #hud button { padding:4px 10px; font-size:12px; background:rgba(11,11,12,.7); }
+  /* In-game HUD: one floating Menu pill; Co-op, Saves, Controls, Display
+     and Fullscreen live in its dropdown (#hud, which the other scripts add
+     their buttons to). */
+  #hudbar { position:absolute; right:calc(10px + env(safe-area-inset-right)); top:calc(10px + env(safe-area-inset-top)); z-index:7;
+    display:flex; flex-direction:column; align-items:flex-end; gap:6px; }
+  #menu-btn { display:flex; align-items:center; gap:7px; padding:6px 12px; font-size:13px; font-weight:600;
+    color:var(--fg); background:rgba(16,16,18,.55); border:1px solid rgba(255,255,255,.12); border-radius:999px;
+    -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); opacity:.45; transition:opacity .2s; }
+  #hudbar:hover #menu-btn, #menu-btn:focus-visible, #menu-btn[aria-expanded=true] { opacity:1; }
+  #menu-btn svg { width:14px; height:14px; }
+  #menu-btn .badge { background:var(--accent); color:#fff; border-radius:999px; font-size:11px; padding:0 6px; line-height:16px; }
+  #menu-btn .badge:empty { display:none; }
+  #hud { display:flex; flex-direction:column; min-width:150px; padding:5px; background:rgba(22,22,24,.92);
+    border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.45);
+    -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
+  #hud[hidden] { display:none; }
+  #hud button, #hud button.ghost { all:unset; box-sizing:border-box; display:block; width:100%; padding:7px 12px !important;
+    font:500 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important; color:var(--fg) !important;
+    background:transparent !important; border-radius:8px; cursor:pointer; text-align:left; }
+  #hud button:hover, #hud button:focus-visible { background:rgba(255,255,255,.08) !important; }
+  #hud button[aria-expanded=true] { color:#fff !important; background:rgba(200,16,46,.35) !important; }
+  #stage #coop-panel { left:auto; right:calc(10px + env(safe-area-inset-right)); top:calc(50px + env(safe-area-inset-top)); }
   #display { margin-top:18px; padding-top:16px; border-top:1px solid var(--line); }
   #display h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 10px; font-weight:600; }
   .opt { display:flex; gap:10px; align-items:center; margin:0 0 10px; flex-wrap:wrap; }
@@ -37,12 +56,27 @@
   .seg button + button { border-left:1px solid var(--line); }
   .seg button[aria-pressed=true] { background:var(--accent); color:#fff; }
   .hint { color:var(--muted); font-size:12px; margin:2px 0 0; min-height:1.4em; }
-  #settings { position:absolute; right:8px; top:44px; width:min(calc(100% - 16px), 440px); background:var(--panel);
+  #settings { position:absolute; right:calc(10px + env(safe-area-inset-right)); top:calc(50px + env(safe-area-inset-top)); z-index:6; width:min(calc(100% - 16px), 440px); background:var(--panel);
     border:1px solid var(--line); border-radius:10px; padding:4px 18px 12px; display:none; }
   #settings #display { border-top:0; margin-top:0; }
   #settings .row { margin-top:4px; }
-  #loader { width:min(100%, 520px); background:var(--panel); border:1px solid var(--line);
-    border-radius:10px; padding:28px; }
+  #loader { width:min(100%, 440px); background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:28px; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  #loader .links { display:flex; gap:18px; margin-top:14px; }
+  #loader .links button { all:unset; cursor:pointer; color:var(--muted); font-size:14px; }
+  #loader .links button:hover, #loader .links button[aria-expanded=true] { color:var(--fg); }
+  #loader #display { display:none; }
+  #loader #display.open { display:block; }
+  #loader .seg { flex-wrap:wrap; }
+  /* Page footer: a small floating pill at the bottom. */
+  #foot { position:fixed; left:50%; bottom:calc(12px + env(safe-area-inset-bottom)); transform:translateX(-50%);
+    display:flex; gap:14px; align-items:center; white-space:nowrap; padding:5px 14px; font-size:12px; color:var(--muted);
+    background:rgba(22,22,24,.7); border:1px solid var(--line); border-radius:999px;
+    -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); }
+  #foot a { color:var(--muted); text-decoration:none; }
+  #foot a:hover, #foot button:hover { color:var(--fg); }
+  #foot button { all:unset; cursor:pointer; }
+  #foot button[hidden] { display:none; }
   h1 { margin:0 0 4px; font-size:34px; letter-spacing:.08em; color:var(--accent); text-transform:uppercase; }
   .sub { color:var(--muted); margin:0 0 20px; }
   p { margin:0 0 12px; }
@@ -53,8 +87,8 @@
   .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:16px; }
   #status { color:var(--muted); min-height:1.5em; margin-top:14px; font-size:14px; }
   #status.err { color:#ff6b6b; }
+  #status:empty { display:none; }
   progress { width:100%; height:6px; margin-top:10px; display:none; accent-color:var(--accent); }
-  small { color:var(--muted); display:block; margin-top:18px; font-size:12px; }
   a { color:var(--fg); }
   input[type=file] { display:none; }
 </style>
@@ -76,24 +110,32 @@
     <div class="row"><button id="dl-go">Download game data</button></div>
   </div>
   <div id="ready" style="display:none">
-    <p>Game files found in this browser.</p>
     <div class="row">
       <button id="play">Play</button>
-      <button id="forget" class="ghost">Forget game files</button>
+    </div>
+    <div class="links" id="start-links">
+      <button id="display-toggle" aria-expanded="false">Display</button>
     </div>
   </div>
   <progress id="bar" max="1" value="0"></progress>
   <div id="status">Loading engine…</div>
   <div id="display"></div>
-  <small>Open source, GPL-2.0. <a href="https://github.com/kriogenx0/psycho-web">Source</a></small>
+</div>
+<div id="foot">
+  <span>GPL-2.0</span>
+  <a href="https://github.com/kriogenx0/psycho-web">Source</a>
+  <button id="forget" hidden>Clear game files</button>
 </div>
 <div id="stage">
   <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
   <canvas id="hdcanvas" aria-hidden="true"></canvas>
   <canvas id="canvas3d" aria-hidden="true"></canvas>
-  <div id="hud">
-    <button id="gear" class="ghost" aria-expanded="false">Display</button>
-    <button id="fs" class="ghost">Fullscreen</button>
+  <div id="hudbar">
+    <button id="menu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="hud"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>Menu<span class="badge"></span></button>
+    <div id="hud" role="menu" hidden>
+      <button id="gear" class="ghost" aria-expanded="false">Display</button>
+      <button id="fs" class="ghost">Fullscreen</button>
+    </div>
   </div>
   <div id="settings"></div>
 </div>
@@ -269,6 +311,40 @@
       if (open) inner._refresh(); else $('canvas').focus();
     });
   })();
+  $('display-toggle').addEventListener('click', function (ev) {
+    var open = $('display').classList.toggle('open');
+    ev.currentTarget.setAttribute('aria-expanded', String(open));
+  });
+  // In-game Menu pill. Picking an item closes the menu and any other open
+  // panel; clicking the game closes them all.
+  (function () {
+    var btn = $('menu-btn'), menu = $('hud');
+    var PANELS = { gear: 'settings', 'coop-btn': 'coop-panel' };
+    function setMenu(open) { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); }
+    function closePanels(except) {
+      Object.keys(PANELS).forEach(function (id) {
+        var p = $(PANELS[id]), b = $(id);
+        if (id === except || !p || p.style.display !== 'block') return;
+        p.style.display = 'none';
+        if (b) b.setAttribute('aria-expanded', 'false');
+      });
+    }
+    btn.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+    btn.addEventListener('click', function () { if (menu.hidden) closePanels(null); setMenu(menu.hidden); });
+    menu.addEventListener('click', function (ev) {
+      var b = ev.target.closest('button'); if (!b) return;
+      if (PANELS[b.id] !== undefined) closePanels(b.id);
+      setMenu(false);
+    }, true);
+    $('canvas').addEventListener('mousedown', function () { setMenu(false); closePanels(null); });
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !menu.hidden) { setMenu(false); ev.stopPropagation(); } }, true);
+    // Show the co-op player count on the pill while in a co-op room.
+    function badge() { var c = $('coop-btn'), m = c && /\((\d+)\)/.exec(c.textContent); btn.querySelector('.badge').textContent = m ? m[1] : ''; }
+    new MutationObserver(badge).observe(menu, { subtree: true, childList: true, characterData: true });
+    function fsLabel() { $('fs').textContent = (document.fullscreenElement || document.webkitFullscreenElement) ? 'Exit fullscreen' : 'Fullscreen'; }
+    document.addEventListener('fullscreenchange', fsLabel);
+    document.addEventListener('webkitfullscreenchange', fsLabel);
+  })();
   window.addEventListener('resize', layout);
   document.addEventListener('fullscreenchange', layout);
   document.addEventListener('webkitfullscreenchange', layout);
@@ -293,7 +369,8 @@
   function showState() {
     $('need').style.display = haveGame() ? 'none' : '';
     $('ready').style.display = haveGame() ? '' : 'none';
-    status(haveGame() ? 'Ready.' : 'Waiting for game files.');
+    $('forget').hidden = !haveGame();
+    status(haveGame() ? '' : 'Waiting for game files.');
   }
 
   // A private deployment can serve the owner's game data as data/<pack>.tar.gz
@@ -477,6 +554,7 @@
     ensureNoSakDir(GAME + '/POSTAL.INI');
     ensureNoSakDir('/home/web_user/.local/share/PostalPlus/POSTAL.INI');
     $('loader').style.display = 'none';
+    $('foot').style.display = 'none';
     $('stage').style.display = 'block';
     playing = true;
     runningWidth = Module.psychoGameWidth = gameWidthFor(display.aspect);
@@ -491,7 +569,8 @@
 
   $('fs').addEventListener('click', function () {
     var st = $('stage');
-    (st.requestFullscreen || st.webkitRequestFullscreen).call(st);
+    if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else (st.requestFullscreen || st.webkitRequestFullscreen).call(st);
     $('canvas').focus();
   });
   $('canvas').addEventListener('click', function () { $('canvas').focus(); });
