@@ -196,9 +196,9 @@ export const SURFACE = {
   wood: { set: 'wood' }, bark: { set: 'bark' }, paint: { set: 'paint' }, door: { set: 'wood' },
   shutter: { set: 'wood' }, garage: { set: 'paint' }, awning: { set: 'fabric', tileMul: 1.5 },
   vent: { set: 'metal', metalness: 0.6 }, metal: { set: 'metal', metalness: 0.75 },
-  carpaint: { set: 'carpaint', physical: { clearcoat: 1, clearcoatRoughness: 0.08 }, metalness: 0.3 },
+  carpaint: { set: 'carpaint', physical: { clearcoat: 1, clearcoatRoughness: 0.08 }, metalness: 0.05 },
   rubber: { set: 'rubber' }, glass: { set: 'glass', metalness: 0.0, glass: true },
-  skin: { set: 'skin' }, fabric: { set: 'fabric' },
+  skin: { set: 'skin' }, fabric: { set: 'fabric' }, stone: { set: 'gravel', tileMul: 1.6 },
   leaf: { set: 'stucco', leaf: true }, lamp: { set: 'paint', glow: true }, sign: { set: 'paint', sign: true },
 };
 

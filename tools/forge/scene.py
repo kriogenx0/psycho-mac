@@ -520,6 +520,11 @@ def build_car(sc, car, seed):
         return 13.2 - 2.6 * _sstep(0.80, 1.0, t) ** 1.5 - 1.6 * _sstep(0.12, 0.0, t) + 0.3 * t
 
     def top(t):                         # roof line with screens
+        if kind == "ambulance":
+            # Tall box body behind a lower cab with its own windscreen.
+            box = _sstep(0.0, 0.03, t) * _sstep(0.72, 0.69, t)
+            cab = _sstep(0.0, 0.03, t) * _sstep(0.97, 0.86, t)
+            return belt(t) + max((roof - belt(t)) * box, (roof - 8.0 - belt(t)) * cab)
         if boxy:
             up = _sstep(0.0, 0.04, t) * _sstep(0.96, 0.84, t)
         elif kind == "pickup":
@@ -570,7 +575,7 @@ def build_car(sc, car, seed):
             sc.tri(P[0], P[1], P[2], m, cc, 5)
             sc.tri(P[0], P[2], P[3], m, cc, 5)
     # Underside (in shadow, closes the shape for shadow casting).
-    sc.box(min(fx(0.04), fx(0.96)), max(fx(0.04), fx(0.96)), 2.2, yb + 0.4, Zm - half * 0.9, Zm + half * 0.9,
+    sc.box(min(fx(0.06), fx(0.94)), max(fx(0.06), fx(0.94)), 2.2, yb + 0.3, Zm - half * 0.72, Zm + half * 0.72,
            "rubber", (0.06, 0.06, 0.06), "sewn")
     # Bumpers: dark rubber strips round the ends.
     for t0 in (0.0, 1.0):
@@ -585,6 +590,31 @@ def build_car(sc, car, seed):
                         (False, True), cap_mat=("rubber", (0.06, 0.06, 0.065)))
             sc.cylinder((fx(t), 6.4, zs + 2.6), (0, 0, 1), 3.6, 0.35, "metal", (0.60, 0.61, 0.63), 16,
                         (False, True))
+    # Pickup: an open load bed behind the cab (dark liner set into the body).
+    if kind == "pickup":
+        b0, b1 = sorted((fx(0.06), fx(0.42)))
+        yb2 = belt(0.25) + 0.15
+        sc.box(b0, b1, yb2 - 0.2, yb2, Zm - half * 0.78, Zm + half * 0.78, "metal", (0.22, 0.22, 0.23), "t")
+        for zz in (Zm - half * 0.80, Zm + half * 0.80 - 1.0):
+            sc.box(b0, b1, yb2, yb2 + 1.2, zz, zz + 1.0, "carpaint", paint, "tsewn")
+    # Door mirrors at the base of the windscreen.
+    if glass_t[1] - glass_t[0] > 0.1:
+        tm = min(glass_t[1] - 0.03, 0.97)
+        mx, my = fx(tm), belt(tm) + 1.2
+        for sgn in (1, -1):
+            sc.ellipsoid((mx, my, Zm + sgn * (half + 1.0)), (1.4, 1.1, 1.6), "carpaint", paint, 8, 4)
+    # Number plates front and back.
+    for t0, sgn in ((0.0, -1), (1.0, 1)):
+        px = fx(t0)
+        d0 = 1 if (t0 > 0.5) == (face > 0) else -1
+        sc.box(min(px + d0 * 0.2, px + d0 * 0.6), max(px + d0 * 0.2, px + d0 * 0.6), 7.6, 10.0,
+               Zm - 4.5, Zm + 4.5, "paint", (0.88, 0.87, 0.80), "tsewn")
+    # Ambulance: a red cross on the roof of the box.
+    if kind == "ambulance":
+        cx, cy = fx(0.36), top(0.36) + 0.05
+        red = (0.78, 0.07, 0.06)
+        sc.box(cx - 9, cx + 9, cy, cy + 0.15, Zm - 3, Zm + 3, "paint", red, "t")
+        sc.box(cx - 3, cx + 3, cy, cy + 0.15, Zm - 9, Zm + 9, "paint", red, "t")
     # Emergency light bar on the roof: red and blue.
     if kind in ("police", "ambulance"):
         tb = 0.5 if kind == "police" else 0.86

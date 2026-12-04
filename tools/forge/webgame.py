@@ -208,6 +208,12 @@ def export_scene(plan, out_dir):
         SN[flip] *= -1
         N[k5] = SN
     N /= np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-9)
+    # Wind every triangle to face along its normals, so single-sided passes
+    # (the renderer's ambient occlusion normals) see its front.
+    GN = np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0])
+    back = np.einsum("nj,nj->n", GN, N.sum(1)) < 0
+    V[back] = V[back][:, [0, 2, 1]]
+    N[back] = N[back][:, [0, 2, 1]]
     mats = sorted(set(sc.mat))
     groups = sorted(set(o["group"] for o in sc.objects))
     col = np.clip(np.array(sc.col, np.float32), 0, 1)
