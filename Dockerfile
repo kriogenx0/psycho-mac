@@ -7,9 +7,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends g++ make libsdl
  && rm -rf /var/lib/apt/lists/* \
  && pip install --no-cache-dir numpy pillow
 WORKDIR /src
+# Compile the forge from the C++ sources alone, so a change to the Python
+# content scripts (maps, art) reuses this layer instead of recompiling.
+COPY makefile *.cpp *.h *.CPP *.H ./
+COPY RSPiX/ RSPiX/
+COPY WishPiX/ WishPiX/
+COPY SDL2/ SDL2/
+COPY tools/forge/*.cpp tools/forge/*.h tools/forge/
+RUN make forge -j"$(nproc)"
 COPY . .
-RUN make forge -j"$(nproc)" \
- && python3 tools/forge/build.py --out /data \
+RUN python3 tools/forge/build.py --out /data \
  && python3 tools/forge/webgame.py --out /next-data --tmp /.forge-tmp \
  && mkdir -p /out \
  && mv /data/hd /out/hd \

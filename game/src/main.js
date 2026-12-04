@@ -33,21 +33,12 @@ async function boot() {
   const data = await r.json();
   state.data = data;
   state.pal = data.palette.map(([r, g, b]) => new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace));
-  const plan = data.maps[0];
   setPalette(state.pal);
-  const tl = new THREE.TextureLoader();
-  const opt = (p) => p ? tl.loadAsync('data/' + p).catch(() => null) : Promise.resolve(null);
-  const [ground, sceneBuf, terrain, groundN, groundR, ...signs] = await Promise.all([
-    tl.loadAsync('data/' + plan.hd_ground),
-    fetch('data/' + plan.scene.file).then(r => { if (!r.ok) throw new Error('scene missing'); return r.arrayBuffer(); }),
-    loadImage('data/' + plan.terrain),
-    opt(plan.ground_normal), opt(plan.ground_rough),
-    ...(plan.scene.signs || []).map(opt),
-  ]);
-  const vehBuf = data.vehicles ? await fetch('data/' + data.vehicles.file).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : null;
-  state.assets = { ground, sceneBuf, terrain, groundN, groundR, signs, vehBuf };
-  $('#level-name').textContent = plan.title;
-  $('#level-brief').textContent = plan.briefing;
+  const want = data.maps.findIndex(m => m.name === params.get('map'));
+  state.mapIdx = want >= 0 ? want : 0;
+  state.vehBuf = data.vehicles ? await fetch('data/' + data.vehicles.file).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : null;
+  await loadMap(state.mapIdx);
+  renderLevels();
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -79,6 +70,53 @@ async function boot() {
   requestAnimationFrame(loop);
 }
 
+// A map's textures and scene, loaded on first use and kept.
+const mapCache = new Map();
+async function loadMap(idx) {
+  if (!mapCache.has(idx)) {
+    const plan = state.data.maps[idx];
+    const tl = new THREE.TextureLoader();
+    const opt = (p) => p ? tl.loadAsync('data/' + p).catch(() => null) : Promise.resolve(null);
+    mapCache.set(idx, Promise.all([
+      tl.loadAsync('data/' + plan.hd_ground),
+      fetch('data/' + plan.scene.file).then(r => { if (!r.ok) throw new Error('scene missing'); return r.arrayBuffer(); }),
+      loadImage('data/' + plan.terrain),
+      opt(plan.ground_normal), opt(plan.ground_rough),
+      ...(plan.scene.signs || []).map(opt),
+    ]).then(([ground, sceneBuf, terrain, groundN, groundR, ...signs]) =>
+      ({ ground, sceneBuf, terrain, groundN, groundR, signs, vehBuf: state.vehBuf })));
+  }
+  state.assets = await mapCache.get(idx);
+  state.mapIdx = idx;
+}
+
+// The title card's level list.
+function renderLevels() {
+  const plan = state.data.maps[state.mapIdx];
+  $('#level-name').textContent = plan.title;
+  $('#level-brief').textContent = plan.briefing;
+  const box = $('#levels');
+  box.hidden = state.data.maps.length < 2;
+  box.innerHTML = '';
+  state.data.maps.forEach((m, i) => {
+    const b = document.createElement('button');
+    b.className = 'lvl' + (i === state.mapIdx ? ' on' : '');
+    b.textContent = m.title;
+    b.addEventListener('click', () => pickLevel(i));
+    box.appendChild(b);
+  });
+}
+
+async function pickLevel(i) {
+  if (i === state.mapIdx && state.world) return;
+  $('#play').disabled = true;
+  await loadMap(i);
+  buildLevel();
+  renderLevels();
+  $('#play').disabled = false;
+  $('#play').focus();
+}
+
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   state.renderer.setSize(w, h);
@@ -99,7 +137,7 @@ function buildLevel() {
   if (state.world) { state.scene.remove(state.world.group); }
   if (state.fx) { state.scene.remove(state.fx.points); state.fx.decals.forEach(d => state.scene.remove(d)); state.fx.lights.forEach(l => state.scene.remove(l)); }
   state.faded = [];
-  const plan = state.data.maps[0];
+  const plan = state.data.maps[state.mapIdx];
   state.world = new World(state.scene, state.data, plan, state.assets);
   state.world.vehicles = state.assets.vehBuf ? state.world.buildVehicles(state.assets.vehBuf, state.data.vehicles) : {};
   state.fx = new FX(state.scene);
@@ -108,7 +146,7 @@ function buildLevel() {
 
 function start() {
   unlockAudio();
-  const plan = state.data.maps[0];
+  const plan = state.data.maps[state.mapIdx];
   buildLevel();
   state.game = new Game(state.scene, state.data, state.pal, state.world, state.fx, plan);
   state.game.god = params.get('god') === '1';
@@ -172,6 +210,7 @@ function bindInput() {
 
   $('#play').addEventListener('click', start);
   $('#again').addEventListener('click', start);
+  $('#next').addEventListener('click', async () => { await loadMap(state.mapIdx + 1); renderLevels(); start(); });
   $('#resume').addEventListener('click', () => pause(false));
   $('#restart').addEventListener('click', start);
   $('#mute').addEventListener('click', () => { setMuted(!isMuted()); $('#mute').textContent = isMuted() ? 'Sound: off' : 'Sound: on'; });
@@ -368,6 +407,9 @@ function showOver(kind) {
   $('#over-stats').innerHTML =
     `<div><b>${g.killed()}/${g.hostiles}</b> hostiles</div><div><b>${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}</b> time</div><div><b>${acc}%</b> accuracy</div>`;
   $('#again').textContent = kind === 'won' ? 'Play again' : 'Try again';
+  const hasNext = kind === 'won' && state.mapIdx + 1 < state.data.maps.length;
+  $('#next').hidden = !hasNext;
+  if (hasNext) { $('#next').focus(); return; }
   $('#again').focus();
 }
 

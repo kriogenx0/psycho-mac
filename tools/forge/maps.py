@@ -10,6 +10,25 @@ import random as _random
 import winding as _winding
 
 
+_NEAR = {}
+
+
+def _near_road(plan, margin):
+    """Pixels within a winding road's width and walks (plus margin)."""
+    import numpy as np
+    key = (plan["name"], len(plan.get("winding", [])))
+    if key not in _NEAR:
+        # How far each pixel is outside the nearest road's edge.
+        W, H = plan["size"]
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        out = np.full((H, W), np.inf, np.float32)
+        for r in plan.get("winding", []):
+            d, _ = _winding.field(r["points"], xx, yy)
+            out = np.minimum(out, d - (r.get("width", 64) / 2 + r.get("walk", 18)))
+        _NEAR[key] = out
+    return _NEAR[key] < margin
+
+
 def _scatter(plan, kinds, n, seed, gap=16, margin=8, allow_lots=False, area=None):
     """Drop n things of the given kinds where nothing else stands: off the
     roads and walks, clear of buildings, hedges, fences, cars, earlier props,
@@ -38,13 +57,7 @@ def _scatter(plan, kinds, n, seed, gap=16, margin=8, allow_lots=False, area=None
             continue
         if any((x - tx) ** 2 + (y - ty) ** 2 < gap * gap for tx, ty in taken):
             continue
-        wk, _, _ = _winding.masks(plan, np.array([[x]], np.float32), np.array([[y]], np.float32))
-        near = False
-        for r in plan.get("winding", []):
-            d, _ = _winding.field(r["points"], np.array([[x]], np.float32), np.array([[y]], np.float32))
-            if d[0, 0] < r.get("width", 64) / 2 + r.get("walk", 18) + margin:
-                near = True
-        if near:
+        if _near_road(plan, margin)[min(H - 1, int(y)), min(W - 1, int(x))]:
             continue
         k = rnd.choice(kinds)
         out.append({"kind": k, "pos": (round(x), round(y))})
@@ -160,16 +173,45 @@ MAPLE_COURT = {
     ],
 }
 
-# Vehicle sizes by kind (the classic hood and the 3D scene must agree).
-for _c in MAPLE_COURT["cars"]:
-    _c.setdefault("size", {"van": (84, 36), "ambulance": (88, 38), "pickup": (78, 36)}.get(_c.get("kind"), (70, 34)))
+def _finish(plan):
+    """Vehicle sizes by kind (the classic hood and the 3D scene must agree),
+    and ridges block scatter like walls do."""
+    for c in plan["cars"]:
+        c.setdefault("size", {"van": (84, 36), "ambulance": (88, 38), "pickup": (78, 36)}.get(c.get("kind"), (70, 34)))
+    for p in plan["props"]:
+        if p["kind"] == "ridge":
+            xs = [q[0] for q in p["points"]]
+            ys = [q[1] for q in p["points"]]
+            p["rect"] = (min(xs) - 12, min(ys) - 12, max(xs) + 12, max(ys) + 12)
 
-# Ridges block scatter like walls do.
-for _p in MAPLE_COURT["props"]:
-    if _p["kind"] == "ridge":
-        xs = [q[0] for q in _p["points"]]
-        ys = [q[1] for q in _p["points"]]
-        _p["rect"] = (min(xs) - 12, min(ys) - 12, max(xs) + 12, max(ys) + 12)
+
+def _edge_trees(plan, seed, skip=(), sides="nswe", rows=1):
+    """Tree lines along the map edges (natural borders), leaving gaps where
+    the roads leave the map: skip is a list of (side, lo, hi)."""
+    rnd = _random.Random(seed)
+    W, H = plan["size"]
+    blocked = [b["rect"] for k in ("buildings", "hedges", "fences") for b in plan.get(k, [])]
+    blocked += [(x, y - d, x + w, y) for c in plan.get("cars", []) for (x, y), (w, d) in [(c["pos"], c["size"])]]
+    out = []
+    for side in sides:
+        n = W if side in "ns" else H
+        for row in range(rows):
+            for t in range(24 + row * 20, n - 20, 44):
+                if any(sd == side and lo < t < hi for sd, lo, hi in skip):
+                    continue
+                d = 22 + row * 40 + rnd.randint(-6, 8)
+                x, y = {"n": (t, d), "s": (t, H - d), "w": (d, t), "e": (W - d, t)}[side]
+                x += rnd.randint(-8, 8)
+                r = rnd.choice([22, 26, 30])
+                if any(bx0 - 14 < x < bx1 + 14 and by0 - 14 < y < by1 + 14 for bx0, by0, bx1, by1 in blocked):
+                    continue
+                if _near_road(plan, 4)[min(H - 1, max(0, y)), min(W - 1, max(0, x))]:
+                    continue
+                out.append({"pos": (x, y), "r": r})
+    plan["trees"] += out
+
+
+_finish(MAPLE_COURT)
 
 # Tree lines close off the north edge and the corners.
 _edge = _random.Random(3)
@@ -192,4 +234,338 @@ MAPLE_COURT["props"] += _scatter(MAPLE_COURT, ["bush"], 120, 17, gap=16, margin=
 MAPLE_COURT["props"] += _scatter(MAPLE_COURT, ["mailbox", "hydrant", "bin", "bench", "planter", "cone"], 16, 21,
                                  gap=30, margin=1)
 
+# ---------------------------------------------------------------------------
+# Pine Hollow: a trailer park deep in the woods. Dirt loops between trailers,
+# one paved lane through, rock outcrops, a fenced junk yard, forest all round.
+
+PINE_HOLLOW = {
+    "name": "pine",
+    "title": "Pine Hollow",
+    "briefing": "Trailers, dirt and pines. They've got the whole hollow armed.",
+    "size": (1280, 1024),
+    "seed": 23,
+    "mood": "night",
+    "winding": [
+        # The county lane: in from the south, out to the east.
+        {"points": [(640, 1044), (610, 920), (680, 780), (570, 640), (620, 480), (800, 420), (990, 470),
+                    (1130, 430), (1300, 450)], "width": 48, "walk": 0},
+        # A side lane from the west.
+        {"points": [(-20, 600), (150, 620), (330, 580), (570, 640)], "width": 42, "walk": 0},
+        # The trailer loop.
+        {"points": [(330, 580), (290, 430), (220, 310), (320, 200), (500, 190), (610, 300), (620, 480)],
+         "width": 30, "surface": "dirt"},
+        # Track up to the junk yard.
+        {"points": [(800, 420), (850, 320), (940, 250), (1030, 230)], "width": 26, "surface": "dirt"},
+        # South east cabins.
+        {"points": [(680, 780), (820, 800), (960, 880), (1120, 860), (1200, 780)], "width": 24, "surface": "dirt"},
+        # South west, down to the creek bed.
+        {"points": [(150, 620), (130, 760), (250, 880), (420, 900)], "width": 22, "surface": "dirt"},
+    ],
+    "roads": [], "sidewalks": [], "walks": [], "drives": [], "crosswalks": [], "manholes": [],
+    "lots": [],
+    "paths": [
+        {"rect": (900, 70, 1230, 200)},          # the junk yard floor
+        {"rect": (380, 300, 520, 420)},          # the trailer park common
+    ],
+    "beds": [{"rect": (420, 250, 500, 258)}, {"rect": (980, 620, 1060, 628)}],
+    "props": [
+        # Rock outcrops cutting the hollow into pockets.
+        {"kind": "ridge", "points": [(720, 560), (770, 620), (790, 700)], "r": 14},
+        {"kind": "ridge", "points": [(440, 700), (490, 760), (470, 820)], "r": 13},
+        {"kind": "ridge", "points": [(1000, 330), (1070, 360), (1150, 350)], "r": 12},
+        {"kind": "ridge", "points": [(120, 420), (150, 480), (130, 530)], "r": 12},
+        {"kind": "ridge", "points": [(860, 940), (930, 980)], "r": 11},
+        {"kind": "ridge", "points": [(1180, 560), (1220, 640)], "r": 12},
+        # Fire pit ring in the common, made of tyres and junk.
+        {"kind": "tires", "pos": (430, 360)}, {"kind": "junk", "pos": (470, 350)},
+        {"kind": "wall", "rect": (880, 560, 960, 570), "height": 18, "mat": "block"},
+        {"kind": "wall", "rect": (320, 800, 330, 862), "height": 18, "mat": "block"},
+    ],
+    "lights": [
+        {"pos": (600, 470)}, {"pos": (330, 560)}, {"pos": (800, 400)}, {"pos": (690, 800)},
+        {"pos": (980, 860)}, {"pos": (450, 300)}, {"pos": (1060, 220)}, {"pos": (250, 330)},
+    ],
+    "buildings": [
+        # Trailers inside the loop.
+        {"rect": (350, 230, 460, 270), "height": 30, "wall": "sand", "roof": "gray", "flat": True, "door": 400},
+        {"rect": (330, 330, 370, 440), "height": 30, "wall": "blue", "roof": "gray", "flat": True, "door": 350},
+        {"rect": (420, 440, 540, 480), "height": 30, "wall": "olive", "roof": "gray", "flat": True, "door": 480},
+        {"rect": (540, 310, 580, 420), "height": 30, "wall": "concrete", "roof": "gray", "flat": True, "door": 560},
+        # Trailers around it.
+        {"rect": (40, 250, 150, 290), "height": 30, "wall": "purple", "roof": "gray", "flat": True, "door": 95},
+        {"rect": (60, 330, 100, 400), "height": 30, "wall": "sand", "roof": "gray", "flat": True, "door": 80},
+        {"rect": (370, 90, 480, 130), "height": 30, "wall": "teal", "roof": "gray", "flat": True, "door": 420},
+        {"rect": (190, 110, 290, 150), "height": 30, "wall": "olive", "roof": "gray", "flat": True, "door": 240},
+        {"rect": (660, 230, 760, 270), "height": 30, "wall": "blood", "roof": "gray", "flat": True, "door": 700},
+        {"rect": (30, 770, 70, 850), "height": 30, "wall": "gray", "roof": "gray", "flat": True, "door": 50},
+        {"rect": (190, 700, 230, 800), "height": 30, "wall": "blue", "roof": "gray", "flat": True, "door": 210},
+        {"rect": (380, 760, 420, 860), "height": 30, "wall": "sand", "roof": "gray", "flat": True, "door": 400},
+        {"rect": (40, 860, 150, 900), "height": 30, "wall": "purple", "roof": "gray", "flat": True, "door": 95},
+        # Cabins and sheds.
+        {"rect": (860, 640, 980, 720), "height": 50, "wall": "dirt", "roof": "brick", "door": 920},
+        {"rect": (1060, 560, 1160, 640), "height": 46, "wall": "olive", "roof": "dirt", "door": 1110},
+        {"rect": (1080, 920, 1200, 990), "height": 48, "wall": "dirt", "roof": "asphalt", "door": 1140},
+        {"rect": (760, 900, 840, 960), "height": 28, "wall": "gray", "roof": "concrete", "flat": True, "door": 800},
+        {"rect": (1150, 230, 1240, 290), "height": 52, "wall": "concrete", "roof": "gray", "flat": True,
+         "door": 1195, "door_ramp": "blood", "sign": True, "sign_text": "BAIT"},
+        {"rect": (220, 960, 300, 1000), "height": 26, "wall": "gray", "roof": "concrete", "flat": True, "door": 260},
+    ],
+    "hedges": [
+        {"rect": (40, 300, 150, 310)}, {"rect": (860, 730, 980, 740)}, {"rect": (1060, 650, 1160, 660)},
+        {"rect": (20, 700, 105, 710)},
+    ],
+    "fences": [
+        # The junk yard.
+        {"rect": (890, 60, 896, 210), "ramp": "gray"}, {"rect": (890, 60, 1240, 66), "ramp": "gray"},
+        {"rect": (1234, 60, 1240, 210), "ramp": "gray"}, {"rect": (896, 204, 1010, 210), "ramp": "gray"},
+        {"rect": (1080, 204, 1240, 210), "ramp": "gray"},
+        # Yard fences.
+        {"rect": (30, 664, 110, 670), "ramp": "dirt"}, {"rect": (660, 290, 760, 296), "ramp": "dirt"},
+        {"rect": (1040, 900, 1046, 990), "ramp": "dirt"},
+    ],
+    "trees": [],
+    "cars": [
+        # Wrecks in the junk yard.
+        {"pos": (920, 120), "ramp": "blood"}, {"pos": (1010, 110), "kind": "pickup", "ramp": "olive", "face": -1},
+        {"pos": (1110, 130), "ramp": "gray"}, {"pos": (960, 190), "kind": "van", "ramp": "sand"},
+        {"pos": (1150, 190), "ramp": "purple", "face": -1},
+        # Parked by the trailers and on the lane.
+        {"pos": (240, 360), "kind": "pickup", "ramp": "blue"}, {"pos": (470, 520), "ramp": "sand", "face": -1},
+        {"pos": (690, 470), "kind": "pickup", "ramp": "gray"}, {"pos": (90, 600), "ramp": "olive"},
+        {"pos": (640, 870), "kind": "police", "face": -1}, {"pos": (1000, 470), "kind": "van", "ramp": "blood"},
+        {"pos": (880, 830), "kind": "pickup", "ramp": "sand", "face": -1}, {"pos": (280, 870), "ramp": "blue"},
+        {"pos": (1200, 450), "kind": "police"},
+    ],
+    "player": (655, 770),
+    "pickups": [((660, 940), "health", 50), ((600, 980), "bullets", 100), ((450, 400), "shotgun", 1),
+                ((1100, 160), "grenades", 6), ((920, 700), "health", 40), ((120, 700), "health", 40),
+                ((560, 200), "grenades", 4), ((1170, 900), "bullets", 100)],
+    "barrels": [(500, 500), (620, 420), (950, 160), (1080, 160), (200, 680), (820, 640), (300, 180),
+                (1100, 500), (720, 860)],
+    "enemies": [
+        (400, 300), (470, 400), (250, 400), (100, 350), (420, 120), (700, 300),
+        (950, 140), (1180, 140), (1100, 280), (1100, 520), (920, 760), (1150, 880),
+        (480, 600), (220, 650), (100, 800), (400, 920), (800, 860), (700, 640),
+    ],
+}
+_finish(PINE_HOLLOW)
+_edge_trees(PINE_HOLLOW, 31, skip=[("s", 560, 720), ("w", 540, 660), ("e", 380, 520)], rows=2)
+PINE_HOLLOW["trees"] += [{"pos": p["pos"], "r": r} for p, r in zip(
+    _scatter(PINE_HOLLOW, ["tree"], 70, 41, gap=34, margin=14), [18, 22, 26, 30, 20, 24, 28] * 12)]
+PINE_HOLLOW["props"] += _scatter(PINE_HOLLOW, ["junk", "tires", "crate", "pallet", "dumpster"], 26, 43, gap=26,
+                                 area=(900, 70, 1230, 200))
+PINE_HOLLOW["props"] += _scatter(PINE_HOLLOW, ["bush"] * 5 + ["junk", "tires", "crate", "bin", "pallet"], 130, 47,
+                                 gap=18, margin=6)
+PINE_HOLLOW["props"] += _scatter(PINE_HOLLOW, ["bush"], 110, 53, gap=16, margin=4)
+
+
+# ---------------------------------------------------------------------------
+# Ash Street: downtown at night. Blocks of tall buildings broken up by a
+# diagonal avenue, a curved park, alleys and parking lots.
+
+ASH_STREET = {
+    "name": "ash",
+    "title": "Ash Street",
+    "briefing": "Downtown after dark. The whole block has turned on you.",
+    "size": (1280, 1024),
+    "seed": 37,
+    "mood": "night",
+    "winding": [
+        {"points": [(-20, 380), (400, 400), (800, 360), (1300, 390)], "width": 60, "walk": 18},
+        {"points": [(520, -20), (540, 380), (500, 700), (560, 1044)], "width": 56, "walk": 18},
+        {"points": [(800, 360), (1000, 600), (1300, 820)], "width": 52, "walk": 16},
+        {"points": [(-20, 760), (300, 740), (500, 700)], "width": 52, "walk": 16},
+        # The park path.
+        {"points": [(660, 720), (720, 840), (860, 900), (960, 820), (900, 700), (760, 660), (660, 720)],
+         "width": 18, "surface": "dirt"},
+    ],
+    "roads": [], "sidewalks": [], "drives": [], "crosswalks": [],
+    "manholes": [(300, 390), (540, 300), (900, 480), (200, 750), (530, 860)],
+    "lots": [{"rect": (60, 450, 300, 560)}, {"rect": (1080, 80, 1250, 250)}],
+    "paths": [], "beds": [{"rect": (700, 940, 860, 948)}],
+    # Paved everywhere but the park.
+    "walks": [{"rect": (0, 0, 1280, 640)}, {"rect": (0, 640, 640, 1024)}, {"rect": (1000, 640, 1280, 1024)},
+              {"rect": (640, 960, 1000, 1024)}],
+    "props": [
+        # A police roadblock on the avenue and barriers round the dig.
+        {"kind": "barrier", "rect": (220, 360, 300, 368)}, {"kind": "barrier", "rect": (1100, 370, 1180, 378)},
+        {"kind": "wall", "rect": (620, 640, 640, 660), "height": 16},
+        {"kind": "wall", "rect": (1000, 750, 1080, 762), "height": 20, "mat": "brick"},
+        {"kind": "ridge", "points": [(980, 940), (1020, 980)], "r": 10},
+    ],
+    "lights": [
+        {"pos": (200, 440)}, {"pos": (460, 330)}, {"pos": (600, 450)}, {"pos": (760, 310)}, {"pos": (980, 430)},
+        {"pos": (1180, 450)}, {"pos": (600, 620)}, {"pos": (450, 800)}, {"pos": (150, 800)}, {"pos": (800, 780)},
+        {"pos": (1100, 700)}, {"pos": (600, 950)},
+    ],
+    "buildings": [
+        # North west block.
+        {"rect": (30, 40, 200, 300), "height": 120, "wall": "brick", "roof": "concrete", "flat": True,
+         "door": 115, "door_ramp": "teal", "sign": True, "sign_text": "HOTEL ASH"},
+        {"rect": (220, 60, 330, 300), "height": 90, "wall": "concrete", "roof": "gray", "flat": True, "door": 275},
+        {"rect": (350, 40, 460, 170), "height": 100, "wall": "gray", "roof": "asphalt", "flat": True, "door": 405},
+        {"rect": (350, 210, 460, 300), "height": 70, "wall": "blue", "roof": "gray", "flat": True,
+         "door": 405, "door_ramp": "blood", "sign": True, "sign_text": "LIQUOR"},
+        # North east block.
+        {"rect": (610, 40, 780, 290), "height": 130, "wall": "concrete", "roof": "concrete", "flat": True, "door": 695},
+        {"rect": (820, 60, 960, 170), "height": 90, "wall": "brick", "roof": "gray", "flat": True, "door": 890},
+        {"rect": (820, 210, 1010, 300), "height": 70, "wall": "sand", "roof": "concrete", "flat": True,
+         "door": 915, "door_ramp": "teal", "sign": True, "sign_text": "DINER"},
+        # Middle.
+        {"rect": (340, 460, 450, 650), "height": 80, "wall": "brick", "roof": "gray", "flat": True,
+         "door": 395, "door_ramp": "blood", "sign": True, "sign_text": "PAWN"},
+        {"rect": (40, 590, 280, 680), "height": 70, "wall": "sand", "roof": "concrete", "flat": True, "door": 160},
+        {"rect": (610, 460, 780, 590), "height": 90, "wall": "gray", "roof": "gray", "flat": True, "door": 695},
+        {"rect": (1100, 470, 1250, 610), "height": 100, "wall": "concrete", "roof": "asphalt", "flat": True, "door": 1175},
+        # South.
+        {"rect": (40, 830, 200, 990), "height": 100, "wall": "olive", "roof": "gray", "flat": True, "door": 120},
+        {"rect": (240, 830, 440, 1000), "height": 80, "wall": "brick", "roof": "concrete", "flat": True,
+         "door": 340, "door_ramp": "teal", "sign": True, "sign_text": "ARCADE"},
+        {"rect": (1080, 880, 1250, 1000), "height": 90, "wall": "gray", "roof": "concrete", "flat": True, "door": 1165},
+        {"rect": (660, 980, 820, 1010), "height": 40, "wall": "concrete", "roof": "gray", "flat": True, "door": 740},
+    ],
+    "hedges": [{"rect": (640, 960, 900, 970)}, {"rect": (980, 660, 990, 800)}],
+    "fences": [{"rect": (1074, 74, 1080, 256), "ramp": "gray"}, {"rect": (1080, 250, 1180, 256), "ramp": "gray"}],
+    "trees": [
+        {"pos": (720, 760), "r": 26}, {"pos": (820, 740), "r": 30}, {"pos": (900, 800), "r": 24},
+        {"pos": (780, 860), "r": 22}, {"pos": (690, 900), "r": 26}, {"pos": (940, 900), "r": 28},
+        {"pos": (860, 840), "r": 18},
+    ],
+    "cars": [
+        # Parked along the streets.
+        {"pos": (40, 425), "ramp": "blue"}, {"pos": (130, 425), "ramp": "sand", "face": -1},
+        {"pos": (650, 340), "kind": "van", "ramp": "gray"}, {"pos": (960, 345), "ramp": "blood", "face": -1},
+        {"pos": (1200, 425), "kind": "police"}, {"pos": (1110, 425), "kind": "police", "face": -1},
+        {"pos": (80, 790), "ramp": "olive"}, {"pos": (330, 785), "kind": "pickup", "ramp": "purple", "face": -1},
+        {"pos": (920, 600), "ramp": "sand"}, {"pos": (1160, 760), "kind": "ambulance", "face": -1},
+        # In the lots.
+        {"pos": (70, 500), "ramp": "gray"}, {"pos": (160, 500), "ramp": "blue", "face": -1},
+        {"pos": (220, 550), "kind": "van", "ramp": "olive"}, {"pos": (1090, 130), "ramp": "purple"},
+        {"pos": (1160, 200), "kind": "pickup", "ramp": "sand", "face": -1}, {"pos": (1090, 245), "ramp": "blood"},
+    ],
+    "player": (540, 420),
+    "pickups": [((560, 440), "health", 50), ((520, 470), "bullets", 100), ((800, 800), "shotgun", 1),
+                ((150, 520), "grenades", 6), ((1150, 160), "health", 40), ((300, 900), "grenades", 4),
+                ((1000, 900), "bullets", 100), ((400, 720), "health", 30)],
+    "barrels": [(470, 340), (600, 620), (320, 520), (1060, 440), (870, 330), (200, 720), (1000, 860), (480, 950)],
+    "enemies": [
+        (300, 330), (460, 200), (580, 200), (800, 190), (1040, 160), (1200, 300),
+        (200, 470), (470, 560), (800, 520), (1050, 650), (1220, 700), (700, 800),
+        (900, 760), (220, 790), (480, 880), (850, 1000), (1000, 960), (100, 760),
+    ],
+}
+_finish(ASH_STREET)
+ASH_STREET["props"] += _scatter(ASH_STREET, ["dumpster", "crate", "bin", "pallet", "junk", "tires"], 40, 59,
+                                gap=24, margin=4)
+ASH_STREET["props"] += _scatter(ASH_STREET, ["bush"] * 3 + ["bench", "planter"], 40, 61, gap=18, margin=4,
+                                area=(640, 640, 1000, 960))
+ASH_STREET["props"] += _scatter(ASH_STREET, ["hydrant", "bin", "bench", "planter", "mailbox", "cone"], 30, 67,
+                                gap=26, margin=1)
+ASH_STREET["props"] += _scatter(ASH_STREET, ["crate", "tires", "cone", "pallet"], 10, 71, gap=24,
+                                allow_lots=True, area=(60, 450, 300, 560))
+
+
+# ---------------------------------------------------------------------------
+# Slag Works: a fenced industrial yard. Haul roads, warehouses, a walled
+# compound, slag heaps and stacks of everything.
+
+SLAG_WORKS = {
+    "name": "slag",
+    "title": "Slag Works",
+    "briefing": "The plant's shut down and the night shift is armed to the teeth.",
+    "size": (1280, 1024),
+    "seed": 43,
+    "mood": "dusk",
+    "winding": [
+        {"points": [(-20, 230), (300, 280), (520, 230), (760, 320), (900, 520), (1100, 600), (1300, 560)],
+         "width": 58, "walk": 0},
+        {"points": [(400, 1044), (450, 820), (620, 660), (900, 520)], "width": 52, "walk": 0},
+        {"points": [(300, 280), (250, 500), (320, 700), (450, 820)], "width": 26, "surface": "dirt"},
+        {"points": [(760, 320), (900, 180), (1150, 130)], "width": 24, "surface": "dirt"},
+        {"points": [(1100, 600), (1120, 800), (980, 940)], "width": 24, "surface": "dirt"},
+    ],
+    "roads": [], "sidewalks": [], "walks": [], "drives": [], "crosswalks": [],
+    "manholes": [(520, 240), (900, 520), (450, 820)],
+    "lots": [{"rect": (520, 370, 740, 480)}, {"rect": (60, 320, 210, 470)}, {"rect": (940, 660, 1060, 820)}],
+    # A dirt and gravel yard inside a strip of scrub.
+    "paths": [{"rect": (30, 30, 1250, 994)}],
+    "beds": [],
+    "props": [
+        # Slag heaps.
+        {"kind": "ridge", "points": [(380, 360), (420, 440), (400, 520)], "r": 16},
+        {"kind": "ridge", "points": [(700, 860), (780, 900), (860, 880)], "r": 15},
+        {"kind": "ridge", "points": [(1180, 260), (1220, 340), (1200, 420)], "r": 16},
+        {"kind": "ridge", "points": [(120, 860), (180, 920)], "r": 14},
+        {"kind": "ridge", "points": [(980, 400), (1040, 440)], "r": 12},
+        # The compound walls.
+        {"kind": "wall", "rect": (510, 360, 620, 370), "height": 24},
+        {"kind": "wall", "rect": (680, 360, 750, 370), "height": 24},
+        {"kind": "wall", "rect": (510, 370, 520, 490), "height": 24},
+        {"kind": "wall", "rect": (740, 370, 750, 490), "height": 24},
+        {"kind": "wall", "rect": (560, 480, 750, 490), "height": 24},
+        {"kind": "barrier", "rect": (220, 580, 300, 588)}, {"kind": "barrier", "rect": (1000, 520, 1008, 580)},
+        {"kind": "wall", "rect": (40, 760, 200, 770), "height": 20, "mat": "brick"},
+    ],
+    "lights": [
+        {"pos": (300, 320)}, {"pos": (700, 420)}, {"pos": (520, 190)}, {"pos": (880, 470)}, {"pos": (1060, 650)},
+        {"pos": (560, 700)}, {"pos": (130, 400)}, {"pos": (900, 220)}, {"pos": (330, 760)}, {"pos": (1150, 860)},
+    ],
+    "buildings": [
+        {"rect": (40, 40, 260, 180), "height": 100, "wall": "gray", "roof": "asphalt", "flat": True,
+         "door": 150, "door_ramp": "teal", "sign": True, "sign_text": "SLAG WORKS"},
+        {"rect": (320, 40, 480, 170), "height": 80, "wall": "brick", "roof": "gray", "flat": True, "door": 400},
+        {"rect": (560, 40, 800, 190), "height": 110, "wall": "concrete", "roof": "concrete", "flat": True, "door": 680},
+        {"rect": (960, 230, 1130, 360), "height": 90, "wall": "olive", "roof": "gray", "flat": True, "door": 1045},
+        {"rect": (40, 540, 200, 720), "height": 90, "wall": "sand", "roof": "asphalt", "flat": True, "door": 120},
+        {"rect": (620, 720, 680, 800), "height": 40, "wall": "gray", "roof": "concrete", "flat": True, "door": 650},
+        {"rect": (560, 900, 800, 1000), "height": 100, "wall": "brick", "roof": "concrete", "flat": True,
+         "door": 680, "door_ramp": "blood", "sign": True, "sign_text": "FOUNDRY"},
+        {"rect": (1090, 900, 1250, 1000), "height": 80, "wall": "concrete", "roof": "gray", "flat": True, "door": 1170},
+        {"rect": (580, 385, 680, 435), "height": 34, "wall": "blue", "roof": "gray", "flat": True, "door": 630},
+        {"rect": (1150, 40, 1250, 100), "height": 44, "wall": "gray", "roof": "concrete", "flat": True, "door": 1200},
+        {"rect": (190, 900, 340, 1000), "height": 70, "wall": "olive", "roof": "gray", "flat": True, "door": 265},
+    ],
+    "hedges": [],
+    "fences": [
+        {"rect": (1144, 634, 1150, 770), "ramp": "gray"}, {"rect": (1150, 764, 1256, 770), "ramp": "gray"},
+        {"rect": (1150, 634, 1256, 640), "ramp": "gray"},
+        {"rect": (20, 500, 220, 506), "ramp": "gray"}, {"rect": (900, 980, 1050, 986), "ramp": "gray"},
+    ],
+    "trees": [],
+    "cars": [
+        {"pos": (80, 380), "kind": "van", "ramp": "gray"}, {"pos": (110, 460), "ramp": "olive", "face": -1},
+        {"pos": (600, 476), "kind": "pickup", "ramp": "sand"}, {"pos": (950, 720), "kind": "van", "ramp": "blood"},
+        {"pos": (960, 810), "kind": "pickup", "ramp": "gray", "face": -1}, {"pos": (420, 290), "kind": "van",
+                                                                          "ramp": "sand", "face": -1},
+        {"pos": (820, 560), "ramp": "purple"}, {"pos": (1180, 590), "kind": "police", "face": -1},
+        {"pos": (500, 760), "kind": "pickup", "ramp": "olive"}, {"pos": (180, 270), "ramp": "blue"},
+        {"pos": (1160, 700), "ramp": "blood"},
+    ],
+    "player": (620, 660),
+    "pickups": [((650, 640), "health", 50), ((590, 690), "bullets", 100), ((700, 455), "shotgun", 1),
+                ((130, 420), "grenades", 6), ((1200, 700), "health", 40), ((1000, 300), "grenades", 4),
+                ((300, 950), "bullets", 100), ((900, 120), "health", 40)],
+    "barrels": [(540, 395), (720, 455), (340, 600), (880, 600), (1050, 760), (200, 230), (500, 880),
+                (960, 450), (1220, 200), (150, 800), (720, 230), (380, 700)],
+    "enemies": [
+        (540, 420), (715, 400), (300, 200), (150, 300), (440, 220), (850, 250),
+        (1050, 180), (1200, 480), (1000, 640), (1200, 720), (880, 760), (520, 980),
+        (180, 820), (100, 500), (330, 640), (760, 620), (1150, 830), (960, 980),
+    ],
+}
+_finish(SLAG_WORKS)
+SLAG_WORKS["props"] += _scatter(SLAG_WORKS, ["crate", "pallet", "dumpster", "tires", "junk"], 22, 73, gap=22,
+                                allow_lots=True, area=(520, 370, 740, 480))
+SLAG_WORKS["props"] += _scatter(SLAG_WORKS, ["crate", "pallet", "tires", "junk", "dumpster", "cone", "bin"], 140, 79,
+                                gap=20, margin=5)
+SLAG_WORKS["props"] += _scatter(SLAG_WORKS, ["bush"], 40, 83, gap=18, margin=4)
+_edge_trees(SLAG_WORKS, 89, skip=[("w", 170, 300), ("e", 500, 640), ("s", 330, 470)])
+
+
+# Maps both games play (the classic engine's data build makes these).
 MAPS = [MAPLE_COURT]
+
+# Maps only the 3D game plays: webgame.py builds their terrain and realm
+# itself, so the classic data build (and the server's build time) stays as
+# it is.
+PSYCHO_ONLY = [PINE_HOLLOW, ASH_STREET, SLAG_WORKS]

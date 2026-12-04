@@ -185,6 +185,16 @@ def write_logic(out):
 
 
 def build_realm(out, plan, ids):
+    spec, nb = write_spec(out, plan, ids)
+    rel = "res/levels/single/%s.rlm" % plan["name"]
+    os.makedirs(os.path.dirname(out.path(rel)), exist_ok=True)
+    forge("realm", out.path(rel), spec)
+    return rel, nb
+
+
+def write_spec(out, plan, ids):
+    """The realm as a text spec (tmp/realms/<name>.txt): what forge realm
+    turns into the .rlm, and what the 3D game reads directly."""
     terrain = load_terrain(out, plan)
     bouys, links = bouy_network(terrain)
     keys = {k: i + 1 for i, k in enumerate(sorted(bouys))}
@@ -214,10 +224,7 @@ def build_realm(out, plan, ids):
     os.makedirs(os.path.dirname(spec), exist_ok=True)
     with open(spec, "w") as f:
         f.write("\n".join(lines) + "\n")
-    rel = "res/levels/single/%s.rlm" % plan["name"]
-    os.makedirs(os.path.dirname(out.path(rel)), exist_ok=True)
-    forge("realm", out.path(rel), spec)
-    return rel, len(bouys)
+    return spec, len(bouys)
 
 
 def build(out):

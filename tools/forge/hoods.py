@@ -67,17 +67,31 @@ class Canvas:
     def fill(self, mask, ramp, base, var=0.0, noise=None, target=None):
         """Fill mask with a ramp shade, optionally varied by noise (0..1)."""
         target = self.bg if target is None else target
-        shade = np.full((self.h, self.w), float(base), np.float32)
+        # Only the masked pixels: same values as shading the whole canvas.
+        shade = np.full(int(np.count_nonzero(mask)), float(base), np.float32)
         if noise is not None and var:
-            shade = shade + (noise - 0.5) * 2 * var
+            shade = shade + (noise[mask] - 0.5) * 2 * var
         shade = np.clip(np.rint(shade), 0, 15).astype(np.uint8)
-        target[mask] = (palette.RAMP[ramp] * 16 + shade)[mask]
+        target[mask] = palette.RAMP[ramp] * 16 + shade
+
+    def _box(self, x0, y0, x1, y1):
+        """Row and column slices covering [x0, x1] x [y0, y1], clipped."""
+        c0, c1 = max(0, int(np.floor(x0)) - 1), min(self.w, int(np.ceil(x1)) + 2)
+        r0, r1 = max(0, int(np.floor(y0)) - 1), min(self.h, int(np.ceil(y1)) + 2)
+        return slice(r0, max(r0, r1)), slice(c0, max(c0, c1))
 
     def rect_mask(self, x0, y0, x1, y1):
-        return (self.xx >= x0) & (self.xx < x1) & (self.yy >= y0) & (self.yy < y1)
+        m = np.zeros((self.h, self.w), bool)
+        box = self._box(x0, y0, x1, y1)
+        xx, yy = self.xx[box], self.yy[box]
+        m[box] = (xx >= x0) & (xx < x1) & (yy >= y0) & (yy < y1)
+        return m
 
     def ellipse_mask(self, cx, cy, rx, ry):
-        return ((self.xx - cx) / rx) ** 2 + ((self.yy - cy) / ry) ** 2 <= 1.0
+        m = np.zeros((self.h, self.w), bool)
+        box = self._box(cx - abs(rx), cy - abs(ry), cx + abs(rx), cy + abs(ry))
+        m[box] = ((self.xx[box] - cx) / rx) ** 2 + ((self.yy[box] - cy) / ry) ** 2 <= 1.0
+        return m
 
     def darken(self, mask, amount):
         """Shade existing pixels darker within their own ramp."""
@@ -432,9 +446,9 @@ def write_toolbar(out, base):
     save_p(top, out.path(base + ".topbar.bmp"))
 
 
-def build_hood(out, plan):
-    name = plan["name"]
-    base = "hoods/%s/%s" % (name, name)
+def paint_plan(plan):
+    """Paint a plan's ground and items onto a Canvas (the classic 2D
+    layer, terrain and layer masks); returns (canvas, standing)."""
     W, H = plan["size"]
     c = Canvas(W, H, plan.get("seed", 1))
     paint_ground(c, plan)
@@ -476,6 +490,30 @@ def build_hood(out, plan):
         items.append((car["pos"][1], paint_car, car))
     for _, fn, item in sorted(items, key=lambda i: i[0]):
         track(fn, item, fn is paint_tree)
+    return c, standing
+
+
+def _attr(c):
+    def attr(x0, y0, x1, y1, hgt):
+        c.set_terrain(c.rect_mask(x0, y0, x1, y1), hgt, walkable=False)
+        c.layers[c.rect_mask(x0, y0 - hgt, x1, y1)] |= 0x0001
+    return attr
+
+
+def hood_terrain(plan):
+    """The terrain map (heights and flags, H x W u16) alone, without the
+    rendered art: for maps only the 3D game plays (maps.PSYCHO_ONLY)."""
+    import scene
+    c, _ = paint_plan(plan)
+    scene.build_scene(plan, _attr(c))
+    return c.terrain
+
+
+def build_hood(out, plan):
+    name = plan["name"]
+    base = "hoods/%s/%s" % (name, name)
+    W, H = plan["size"]
+    c, standing = paint_plan(plan)
 
     # The art itself: a lit 3D render of the plan (scene.py) at 2x, reduced
     # to the palette for the engine; the full colour image is the HD art.
@@ -511,11 +549,7 @@ def render_hood_art(out, plan, c, name, base, standing):
     W, H = plan["size"]
     K = HD_SCALE
 
-    def attr(x0, y0, x1, y1, hgt):
-        c.set_terrain(c.rect_mask(x0, y0, x1, y1), hgt, walkable=False)
-        c.layers[c.rect_mask(x0, y0 - hgt, x1, y1)] |= 0x0001
-
-    sc = scene.build_scene(plan, attr)
+    sc = scene.build_scene(plan, _attr(c))
     ground, _ = scene.paint_ground(plan, K)
     rgb, oid = scene.render(sc, plan, K, ground=ground)
     idx = scene.to_palette(scene.downsample(rgb, K))

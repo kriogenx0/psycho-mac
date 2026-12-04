@@ -21,6 +21,9 @@
     text-shadow: 0 2px 0 #3a0008, 0 0 30px rgba(200,16,46,.35); }
   .tag { color: var(--muted); margin: 4px 0 22px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
   .level { text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 20px; background: rgba(255,255,255,.03); }
+  .levels { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .levels .lvl { flex: 1 1 auto; width: auto; min-width: 0; margin: 0; padding: 8px 12px; font-size: 14px; background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .levels .lvl.on { color: var(--fg); border-color: var(--fg); background: rgba(255,255,255,.08); }
   .level b { display: block; font-size: 18px; margin-bottom: 4px; }
   .level span { color: var(--muted); }
   button { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 12px 22px; cursor: pointer; min-width: 160px;
@@ -97,6 +100,7 @@
   <div class="card">
     <h1>PSYCHO</h1>
     <div class="tag">Preview</div>
+    <div id="levels" class="levels" hidden></div>
     <div class="level"><b id="level-name"></b><span id="level-brief"></span></div>
     <button id="play">Play</button>
     <div class="help">
@@ -130,6 +134,7 @@
   <div class="card">
     <h2 id="over-title"></h2>
     <div id="over-stats" class="over-stats"></div>
+    <button id="next" hidden>Next level</button>
     <button id="again">Play again</button>
     <button id="over-quit" class="ghost">Title</button>
   </div>

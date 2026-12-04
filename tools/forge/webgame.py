@@ -338,6 +338,32 @@ def parse_personatorium():
     return out
 
 
+_JOB = None
+
+
+def _export_map_data(i):
+    """Scene, ground maps, road curves, terrain and realm of map i."""
+    out, tmp, ids = _JOB
+    import realms
+    import winding
+    plan = (maps.MAPS + maps.PSYCHO_ONLY)[i]
+    m = {"scene": export_scene(plan, out)}
+    m["road_curves"] = [[[round(float(x), 1), round(float(y), 1)] for x, y in winding.curve(r["points"], 8)]
+                        for r in plan.get("winding", []) if r.get("surface") != "dirt"]
+    m["hd_ground"], m["ground_normal"], m["ground_rough"] = export_hd_ground(plan, out)
+    if tmp:
+        if any(plan is p for p in maps.PSYCHO_ONLY):
+            # Not in the classic data build: make its terrain and realm here.
+            from common import Out, write_u16_raw
+            from hoods import hood_terrain
+            o = Out(os.path.join(tmp, "psycho-only"), tmp)
+            write_u16_raw(o.tmppath("hoods/%s.mp1.raw" % plan["name"]), hood_terrain(plan).flatten().tolist())
+            realms.write_spec(o, plan, ids)
+        m["realm"] = parse_realm(os.path.join(tmp, "realms", plan["name"] + ".txt"), ids)
+        m["terrain"] = export_terrain(plan, tmp, out)
+    return m
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
@@ -357,7 +383,7 @@ def main():
         "clips": export_clips(CLIP_NAMES),
         "props": {k.split("/")[-1]: export_boxes(v) for k, v in {**props.WEAPONS, **props.PICKUPS}.items()},
         "barrel": export_boxes(props.BARREL),
-        "maps": [export_map(p, out) for p in maps.MAPS],
+        "maps": [export_map(p, out) for p in maps.MAPS + maps.PSYCHO_ONLY],
     }
     import realms
     ids = realms.class_ids()
@@ -366,15 +392,19 @@ def main():
     game["roster"] = realms.PERSON
     game["items"] = realms.ITEM
     game["vehicles"] = export_vehicles(out)
-    for plan, m in zip(maps.MAPS, game["maps"]):
-        m["scene"] = export_scene(plan, out)
-        import winding
-        m["road_curves"] = [[[round(float(x), 1), round(float(y), 1)] for x, y in winding.curve(r["points"], 8)]
-                            for r in plan.get("winding", []) if r.get("surface") != "dirt"]
-        m["hd_ground"], m["ground_normal"], m["ground_rough"] = export_hd_ground(plan, out)
-        if args.tmp:
-            m["realm"] = parse_realm(os.path.join(args.tmp, "realms", plan["name"] + ".txt"), ids)
-            m["terrain"] = export_terrain(plan, args.tmp, out)
+    # Each map's heavy exports run in parallel (one process per map).
+    global _JOB
+    _JOB = (out, args.tmp, ids)
+    plans = maps.MAPS + maps.PSYCHO_ONLY
+    import multiprocessing as mp
+    n = min(len(plans), os.cpu_count() or 1)
+    if n > 1:
+        with mp.get_context("fork").Pool(n) as pool:
+            extra = pool.map(_export_map_data, range(len(plans)))
+    else:
+        extra = [_export_map_data(i) for i in range(len(plans))]
+    for m, e in zip(game["maps"], extra):
+        m.update(e)
     with open(os.path.join(out, "game.json"), "w") as f:
         json.dump(game, f, separators=(",", ":"))
     print("webgame: %d maps, %d families, %d clips -> %s" % (len(game["maps"]), len(game["families"]),
