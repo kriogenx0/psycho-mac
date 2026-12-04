@@ -74,6 +74,7 @@
   body.touch .tbtn { display: block; }
   #t-nade { right: max(16px, env(safe-area-inset-right)); bottom: 150px; }
   #t-weapon { right: max(84px, env(safe-area-inset-right)); bottom: 150px; }
+  #t-duck { right: max(152px, env(safe-area-inset-right)); bottom: 150px; }
   body.touch .help { display: none; }
   @media (max-width: 600px), (max-height: 500px) {
     #hp { width: 150px; } #weapons { min-width: 160px; font-size: 13px; } #score div b { font-size: 18px; }
@@ -102,6 +103,7 @@
       <kbd>W A S D</kbd><span>Move (Shift to run)</span>
       <kbd>Mouse</kbd><span>Aim, left click to fire</span>
       <kbd>Right click / G</kbd><span>Throw a grenade</span>
+      <kbd>C</kbd><span>Duck behind cover; fire to pop up and shoot</span>
       <kbd>1 2 3 / Q</kbd><span>Switch weapon</span>
       <kbd>Wheel</kbd><span>Zoom</span>
       <kbd>X</kbd><span>Execute a writhing victim</span>
@@ -147,6 +149,7 @@
 <div id="stick-aim" class="stick" hidden><i></i></div>
 <button id="t-nade" class="tbtn">Nade</button>
 <button id="t-weapon" class="tbtn">Gun</button>
+<button id="t-duck" class="tbtn">Duck</button>
 
 <script type="module" src="src/main.js"></script>
 </body>

@@ -35,6 +35,18 @@ const GRAVITY = -(25 * 9.8);                     // reality.h, pixels/s^2
 const GRENADE = { vertVel: 30, horizVel: 200, fuse: 1500, drag: 300, minBounce: 40, bounce: -0.2 };
 const BLAST_RADIUS = 30;                          // CExplode::ms_sBlastRadius
 const HIT_R = 10;                                 // a person's collision sphere (on the ground plane)
+// Cover (Alex, 2026-12-04: "Enemies should duck and cover, and run when they
+// see the main character. They can fire from cover and so can you."). Not in
+// the C++, whose Popout/Hide actions needed pylons these levels don't have.
+// Bullets fly at muzzle height (31), so anything lower is cover you can shoot
+// over standing and hide behind ducking.
+const COVER = {
+  duckH: 9,          // a ducked body's height: terrain above this hides it
+  guard: 70,         // ...if it's within this distance in front of the body
+  sight: 420,        // how far enemies spot the player
+  runVel: 125,       // sprinting to cover
+  eye: 31,
+};
 const ITEM = { 0: 'bullets', 1: 'grenades', 3: 'missiles', 5: 'shells', 8: 'health', 10: 'machinegun', 12: 'shotgun' };
 
 const tmpV = new THREE.Vector3();
@@ -125,6 +137,75 @@ export class Person extends Character {
     this.distRemaining = 0;
     this.usBlood = 0;
     this.bitsAlmostDead = false;
+    this.spotted = false;
+    this.coverTimer = 0;     // no new cover search before this
+    this.coverX = 0; this.coverZ = 0; this.pops = 0;
+  }
+
+  get ducked() { return this.state === 'CoverHold' && this.anim === 'crouch'; }
+
+  get canCover() {
+    return this.hostile && (this.weaponType in WEAPON_KIND || this.weaponType === 'CGrenadeID' || this.weaponType === 'CRocketID');
+  }
+
+  // Can this person see the dude (eye-level line, within sight range)?
+  sees(d) {
+    if (!d || d.dead) return false;
+    const dist = Math.hypot(d.x - this.x, d.z - this.z);
+    if (dist > COVER.sight) return false;
+    const ang = atanDeg(this.z - d.z, d.x - this.x);
+    return this.game.world.clearDistance(this.x, COVER.eye, this.z, ang, dist, 4) >= dist - 6;
+  }
+
+  // Is a body ducking at (x, z) hidden from the dude by something low in front?
+  coveredAt(x, z, d) {
+    const w = this.game.world, ang = atanDeg(z - d.z, d.x - x);
+    const a = ang * D2R, dx = Math.cos(a), dz = -Math.sin(a);
+    for (let s = 8; s <= COVER.guard; s += 3) {
+      if (w.heightAt(x + dx * s, z + dz * s) > COVER.duckH || (w.blockers.length && w.blockedAt(x + dx * s, z + dz * s, COVER.duckH))) return true;
+    }
+    return false;
+  }
+
+  // A spot near by, reachable in a straight run, that hides a ducking body
+  // from the dude; best if it also lets this person pop up and shoot.
+  findCover(d) {
+    const g = this.game, w = g.world;
+    let best = null;
+    const base = rnd(360);
+    for (const r of [45, 85, 130, 180]) {
+      for (let k = 0; k < 16; k++) {
+        const a = (base + k * 22.5) * D2R;
+        const x = this.x + Math.cos(a) * r, z = this.z - Math.sin(a) * r;
+        if (!w.canStand(x, z, 0)) continue;
+        const dd = Math.hypot(d.x - x, d.z - z);
+        if (dd < 90 || dd > COVER.sight + 40) continue;
+        if (!this.coveredAt(x, z, d)) continue;
+        if (g.people.some(p => p !== this && p.state.startsWith('Cover') && Math.hypot(p.coverX - x, p.coverZ - z) < 26)) continue;
+        // Straight run there.
+        let ok = true;
+        for (let s = 8; s < r && ok; s += 8) ok = w.canStand(this.x + Math.cos(a) * s, this.z - Math.sin(a) * s, 0);
+        if (!ok) continue;
+        const ang = atanDeg(z - d.z, d.x - x);
+        const shoot = w.clearDistance(x, COVER.eye, z, ang, dd, 4) >= dd - 6;
+        const score = r + (shoot ? 0 : 160) + Math.abs(dd - 220) * 0.3;
+        if (!best || score < best.score) best = { x, z, score };
+      }
+    }
+    return best;
+  }
+
+  takeCover(d) {
+    const c = this.findCover(d);
+    this.coverTimer = this.game.time + 2500 + rnd(1500);
+    if (!c) return false;
+    this.coverX = c.x; this.coverZ = c.z;
+    this.state = 'CoverRun';
+    this.timer = this.game.time + 4000;
+    this.acc = DOOFUS.accUser * 3;
+    this.vel = Math.max(this.vel, 60);
+    this.setAnim('run');
+    return true;
   }
 
   get hostile() { return !this.civilian; }
@@ -202,7 +283,17 @@ export class Person extends Character {
   update(dt) {
     const g = this.game, now = g.time;
     if (this.state === 'Dead') { this.place(dt); return; }
-    if (now > this.evalTimer && !['BlownUp', 'Die', 'Writhing', 'Dead'].includes(this.state)) {
+    // Spotting the dude: run for cover (see COVER).
+    const covering = this.state === 'CoverRun' || this.state === 'CoverHold';
+    if (!covering && this.canCover && now > this.coverTimer &&
+        !['BlownUp', 'Die', 'Writhing', 'Dead', 'Shot', 'Shoot'].includes(this.state)) {
+      const d = this.nearestDude();
+      if (this.sees(d)) {
+        if (!this.spotted) { this.spotted = true; this.rot = this.findDirection(); }
+        this.takeCover(d);
+      } else this.coverTimer = now + 400;
+    }
+    if (now > this.evalTimer && !covering && !['BlownUp', 'Die', 'Writhing', 'Dead'].includes(this.state)) {
       this.evalTimer = now + 500 + rnd(500);
       this.logic.evaluate(this);
     }
@@ -326,6 +417,46 @@ export class Person extends Character {
       this.animTime += dt;
       if (this.vel !== 0 && !moved) this.rot = mod360(this.rot + ((this.rot | 0) & 1 ? 20 : -20));
     }
+  }
+
+  s_CoverRun(dt) {
+    const now = this.game.time;
+    const dx = this.coverX - this.x, dz = this.coverZ - this.z;
+    if (Math.hypot(dx, dz) < 6 || now > this.timer) {
+      this.state = 'CoverHold';
+      this.pops = 2 + rnd(3);
+      this.vel = 0; this.acc = 0;
+      return;
+    }
+    this.rot = atanDeg(-dz, dx);
+    if (!this.updatePosVel(dt, COVER.runVel)) { this.timer = Math.min(this.timer, now + 300); this.vel = 0; }
+    this.animTime += dt * 1.4;
+  }
+
+  // Duck behind cover, pop up to shoot, duck again; move on when flanked.
+  s_CoverHold(dt) {
+    const now = this.game.time, d = this.nearestDude();
+    this.rot = this.findDirection();
+    if (this.anim !== 'crouch') {
+      this.setAnim('crouch', false);
+      this.timer = now + 700 + rnd(1300);
+    }
+    this.animTime += dt;
+    if (now < this.timer) return;
+    if (!d || d.dead) { this.leaveCover(); return; }
+    if (--this.pops < 0 || !this.coveredAt(this.x, this.z, d)) {
+      if (!this.takeCover(d)) this.leaveCover();
+      return;
+    }
+    // Pop up: is the line clear at standing muzzle height?
+    const range = Math.sqrt(this.sqDistanceToDude());
+    if (this.game.world.clearDistance(this.x, COVER.eye, this.z, this.rot, range, 3) >= range - 6) this.startShoot('CoverHold');
+    else this.timer = now + 600 + rnd(600);
+  }
+
+  leaveCover() {
+    this.state = 'Engage'; this.action = A.Engage; this.suggested = A.Engage;
+    this.coverTimer = this.game.time + 3000;
   }
 
   s_Hunt() {
@@ -579,8 +710,11 @@ export class Dude extends Character {
     this.lastShot = 0;
     this.state = 'Stand';
     this.rotTS = rot;
-    this.ducking = false;
+    this.ducking = false;     // C toggles; moving stands up
+    this.popUntil = 0;        // standing to shoot until this time
   }
+
+  get ducked() { return this.ducking && this.anim === 'crouch'; }
 
   setWeapon(w) {
     if (this.dead || this.weapon === w) return;
@@ -601,6 +735,8 @@ export class Dude extends Character {
     // Aim: the new-mouse/twin-stick scheme the browser build uses.
     if (input.aim) this.rot = atanDeg(this.z - input.aim.z, input.aim.x - this.x);
     const moving = input.move.x || input.move.z;
+    if (input.duck) this.ducking = !this.ducking;
+    if (moving && this.ducking) this.ducking = false;
     let maxFore = input.run ? DUDE.maxForeFast : DUDE.maxFore;
     if (this.state === 'Throw' || this.state === 'Execute') maxFore = 0;
     if (moving && maxFore) {
@@ -650,7 +786,13 @@ export class Dude extends Character {
         this.setAnim('grenade', false);
         g.hudDirty = true;
       } else this.setWeapon('machinegun');
+    } else if (input.fire && this.ducking && this.anim === 'crouch') {
+      // Pop up out of cover; shoot once standing.
+      this.setAnim('shoot', true);
+      this.nextBullet = Math.max(this.nextBullet, now + 120);
+      this.popUntil = now + 400;
     } else if (input.fire && now >= this.nextBullet) {
+      if (this.ducking) this.popUntil = now + 400;
       if (this.weapon === 'machinegun') {
         // The machine gun never runs dry (CDude::ShootWeapon refills it).
         this.nextBullet = now + DUDE.msBetweenBullets;
@@ -674,7 +816,11 @@ export class Dude extends Character {
     }
 
     // Animation.
-    if (this.state === 'Stand') {
+    if (this.state === 'Stand' && this.ducking) {
+      if (now < this.popUntil) this.setAnim('shoot', true, true);
+      else this.setAnim('crouch', false);
+      this.animTime += dt;
+    } else if (this.state === 'Stand') {
       const firing = now - this.lastShot < 300;
       if (Math.abs(this.vel) > 1) this.setAnim(firing || input.fire ? 'runshoot' : 'run', true, true);
       else this.setAnim(firing ? 'shoot' : 'stand', true, true);
@@ -784,8 +930,14 @@ export class Game {
       const targets = isDude ? this.people : [this.dude];
       for (const t of targets) {
         if (t === shooter || t.dead || ['Die', 'Dead', 'BlownUp'].includes(t.state)) continue;
-        const tt = raySphere(m.x, m.z, dx, dz, t.x, t.z, HIT_R);
-        if (tt !== null && tt < best) { best = tt; victim = t; }
+        let tt = raySphere(m.x, m.z, dx, dz, t.x, t.z, HIT_R);
+        if (tt === null || tt >= best) continue;
+        // Ducking behind something low: the bullet hits the cover.
+        if (t.ducked) {
+          const c = this.coverHit(m.x, m.z, dx, dz, tt);
+          if (c !== null) { best = c; victim = null; continue; }
+        }
+        best = tt; victim = t;
       }
       for (const b of this.barrels) {
         if (b.dead) continue;
@@ -808,6 +960,17 @@ export class Game {
     this.fx.flash(m.x, m.y, m.z, isDude ? 2.5 : 1.8, 0.05);
     const s = shotgun ? sfx.shotgun : wt === 'CPistolID' || wt === 'CSmallPistolID' ? sfx.pistol : sfx.gun;
     s(isDude ? 1 : this.volumeAt(shooter.x, shooter.z) * 0.8, isDude ? 0 : this.panAt(shooter.x));
+  }
+
+  // Where a shot at a ducking body, tt along the ray, hits low cover in the
+  // last stretch before it; null if nothing low is in the way.
+  coverHit(x, z, dx, dz, tt) {
+    const w = this.world;
+    for (let s = Math.max(3, tt - COVER.guard); s < tt - 4; s += 3) {
+      const px = x + dx * s, pz = z + dz * s;
+      if (w.heightAt(px, pz) > COVER.duckH || (w.blockers.length && w.blockedAt(px, pz, COVER.duckH))) return s;
+    }
+    return null;
   }
 
   // The dude's execution shot.

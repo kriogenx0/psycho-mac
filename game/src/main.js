@@ -144,6 +144,7 @@ function bindInput() {
     if (n !== undefined) state.game.player.setWeapon(WEAPON_ORDER[n]);
     if (e.code === 'KeyQ' || e.code === 'Tab') { cycleWeapon(1); e.preventDefault(); }
     if (e.code === 'KeyG' || e.code === 'Space') { state.nade = true; e.preventDefault(); }
+    if (e.code === 'KeyC' && !e.repeat) { state.duck = true; e.preventDefault(); }
     if (e.code === 'Equal' || e.code === 'NumpadAdd') { state.zoom = Math.max(0.6, state.zoom - 0.1); resize(); }
     if (e.code === 'Minus' || e.code === 'NumpadSubtract') { state.zoom = Math.min(1.5, state.zoom + 0.1); resize(); }
   });
@@ -240,6 +241,7 @@ function bindTouch() {
   state.touch = sticks;
   $('#t-nade').addEventListener('touchstart', (e) => { state.nade = true; e.preventDefault(); }, { passive: false });
   $('#t-weapon').addEventListener('touchstart', (e) => { if (state.game) cycleWeapon(1); e.preventDefault(); }, { passive: false });
+  $('#t-duck').addEventListener('touchstart', (e) => { state.duck = true; e.preventDefault(); }, { passive: false });
 }
 
 const ray = new THREE.Raycaster();
@@ -267,9 +269,9 @@ function readInput() {
     ray.setFromCamera(v2, state.camera);
     if (ray.ray.intersectPlane(aimPlane, v3)) aim = { x: v3.x, z: v3.z };
   }
-  const nade = state.nade, finish = state.finish;
-  state.nade = false; state.finish = false;
-  return { move: { x, z }, aim, fire, throwNade: nade, finish, execute: k.has('KeyX') || k.has('KeyE'),
+  const nade = state.nade, finish = state.finish, duck = state.duck;
+  state.nade = false; state.finish = false; state.duck = false;
+  return { move: { x, z }, aim, fire, throwNade: nade, finish, duck, execute: k.has('KeyX') || k.has('KeyE'),
     run: k.has('ShiftLeft') || k.has('ShiftRight') };
 }
 
