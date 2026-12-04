@@ -132,9 +132,170 @@ def export_boxes(boxes):
             for lo, hi, ramp, shade, taper in boxes]
 
 
+# -- skinned people (body.py), as the classic engine draws them -------------------
+
+def export_family_skin(look):
+    mesh = humans.body_mesh(look)
+    names = [j[0] for j in humans.SKELETON.joints]
+    jidx = {n: i for i, n in enumerate(names)}
+    weights = []
+    for ws in mesh.weights:
+        ws = sorted(ws, key=lambda t: -t[1])[:4]
+        tot = sum(w for _, w in ws)
+        weights.append([[jidx[j], round(w / tot, 3)] for j, w in ws])
+    mats = sorted(set(m for m, _ in getattr(mesh, "shaded", [(m, 0) for m in mesh.mats])))
+    tri_mats = [m for m, _ in mesh.shaded] if hasattr(mesh, "shaded") else list(mesh.mats)
+    schemes = []
+    for s in range(len(look["schemes"])):
+        mt = humans.materials(look, s)
+        schemes.append({k: palette.index(ramp, shade) for k, (ramp, shade) in mt.items()})
+    return {
+        "rest": [r(list(p)) for p in mesh.rest],
+        "weights": weights,
+        "tris": [list(t) for t in mesh.tris],
+        "mats": [mats.index(m) for m in tri_mats],
+        "matNames": mats,
+        "schemes": schemes,
+    }
+
+
+# -- level geometry (scene.py: the same 3D scene the classic art is rendered from)
+
+def export_scene(plan, out_dir):
+    import scene as S
+    sc = S.build_scene(plan, lambda *a: None)
+    V = np.array(sc.v, np.float64)                    # (n, 3, 3)
+    n = len(V)
+    # Per-vertex normals, as scene.render computes them per pixel.
+    FN = np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0])
+    FN /= np.maximum(np.linalg.norm(FN, axis=1, keepdims=True), 1e-12)
+    FN[(FN @ S.VIEW) < 0] *= -1
+    N = np.repeat(FN[:, None, :], 3, axis=1)
+    kind = np.array(sc.kind)
+    par = np.array(sc.par, np.float64)
+    for t in np.nonzero(kind == 1)[0]:
+        c, rr = par[t, 0:3], par[t, 3:6]
+        N[t] = (V[t] - c) / (rr * rr)
+    for t in np.nonzero(kind == 3)[0]:
+        b, ax = par[t, 0:3], par[t, 3:6]
+        rel = V[t] - b
+        N[t] = rel - (rel @ ax)[:, None] * ax
+    for t in np.nonzero(kind == 4)[0]:
+        axis, qc, yc, a, bb = par[t, 0], par[t, 1], par[t, 2], par[t, 3], par[t, 4]
+        for k in range(3):
+            P = V[t, k]
+            q = P[2] if axis == 0 else P[0]
+            nq = (q - qc) / (a * a)
+            ny = max(P[1] - yc, 0) / (bb * bb)
+            N[t, k] = (0, ny, nq) if axis == 0 else (nq, ny, 0)
+    N /= np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-9)
+    mats = sorted(set(sc.mat))
+    groups = sorted(set(o["group"] for o in sc.objects))
+    col = np.clip(np.array(sc.col, np.float32), 0, 1)
+    mid = np.array([mats.index(m) for m in sc.mat], np.uint8)
+    gid = np.array([groups.index(sc.objects[o]["group"]) for o in sc.oid], np.uint8)
+    oid = np.array(sc.oid, np.uint16)
+    name = plan["name"]
+    path = os.path.join(out_dir, "maps", name + ".scene.bin")
+    with open(path, "wb") as f:
+        f.write(V.astype(np.float32).tobytes())                    # n*9 floats
+        f.write(N.astype(np.float32).tobytes())                    # n*9 floats
+        f.write((col * 255).round().astype(np.uint8).tobytes())    # n*3
+        f.write(mid.tobytes()); f.write(gid.tobytes())             # n, n
+        f.write(oid.tobytes())                                     # n*2
+    # Sign textures (the market sign).
+    signs = []
+    for i, im in enumerate(sc.images):
+        p = "maps/%s.sign%d.png" % (name, i)
+        Image.fromarray((np.clip(np.asarray(im), 0, 1) * 255).astype(np.uint8)).save(os.path.join(out_dir, p)) \
+            if isinstance(im, np.ndarray) else im.save(os.path.join(out_dir, p))
+        signs.append(p)
+    return {"file": "maps/%s.scene.bin" % name, "tris": n, "mats": mats, "groups": groups,
+            "objects": [{"group": o["group"], "front": round(float(o["front"]), 1)} for o in sc.objects],
+            "signs": signs}
+
+
+def export_hd_ground(plan, out_dir, K=2):
+    import scene as S
+    g, _ = S.paint_ground(plan, K)
+    img = Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8), "RGB")
+    p = "maps/%s.ground.jpg" % plan["name"]
+    img.save(os.path.join(out_dir, p), quality=88, optimize=True)
+    return p
+
+
+# -- the realm: what the classic level file holds ------------------------------
+
+def parse_realm(spec_path, ids):
+    names = {v: k for k, v in ids.items()}
+    R = {"bouys": {}, "links": [], "persons": [], "powerups": [], "barrels": []}
+    with open(spec_path) as f:
+        for line in f:
+            w = line.split()
+            if not w:
+                continue
+            if w[0] == "bouy":
+                R["bouys"][int(w[1])] = [float(w[2]), float(w[3])]
+            elif w[0] == "link":
+                R["links"].append([int(w[1]), int(w[2])])
+            elif w[0] == "dude":
+                R["dude"] = [float(w[1]), float(w[2]), float(w[3])]
+            elif w[0] == "person":
+                R["persons"].append({"type": int(w[1]), "x": float(w[2]), "z": float(w[3]), "rot": float(w[4]),
+                                     "logic": os.path.splitext(os.path.basename(w[5]))[0],
+                                     "weapon": names.get(int(w[6]), "None")})
+            elif w[0] == "powerup":
+                R["powerups"].append({"x": float(w[1]), "z": float(w[2]), "item": int(w[3]), "amount": int(w[4])})
+            elif w[0] == "barrel":
+                R["barrels"].append([float(w[1]), float(w[2])])
+            elif w[0] == "goal":
+                R["goal"] = {"mode": int(w[1]), "value": int(w[2])}
+    return R
+
+
+def export_terrain(plan, tmp, out_dir):
+    W, H = plan["size"]
+    raw = os.path.join(tmp, "hoods", plan["name"] + ".mp1.raw")
+    t = np.fromfile(raw, dtype="<u2").reshape(H, W)
+    rgba = np.zeros((H, W, 4), np.uint8)
+    rgba[..., 0] = t & 0xFF           # height / 4 px
+    rgba[..., 1] = (t >> 8) & 0xFF    # 1 = not walkable, 2 = lit
+    rgba[..., 3] = 255
+    p = "maps/%s.terrain.png" % plan["name"]
+    Image.fromarray(rgba, "RGBA").save(os.path.join(out_dir, p), optimize=True)
+    return p
+
+
+def parse_personatorium():
+    """Stats of every person type, from Personatorium.cpp (g_apersons order)."""
+    import re
+    from common import ROOT
+    src = open(os.path.join(ROOT, "Personatorium.cpp"), encoding="latin-1").read()
+    body = src[src.index("g_apersons"):]
+    blocks = body.split("// pszDescription.")[1:]
+    starts = [m.start() for m in re.finditer(r'"([^"]*)",\s*// pszDescription\.', body)]
+    out = []
+    for k, st in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else len(body)
+        blk = body[st:end]
+        desc = re.match(r'"([^"]*)"', blk).group(1)
+        base = re.search(r'"(3d/[^"]*)"', blk).group(1)
+        weapon = re.search(r"Weapon to fallback on[^\n]*", blk)
+        wm = re.search(r"\{\s*([A-Za-z_:]+),\s*// Weapon to fallback", blk)
+        tex = re.search(r"^\s*(\d+),\s*// Texture", blk, re.M)
+        life = "Civilian" if "Personatorium::Civilian" in blk else "Hostile"
+        nums = re.findall(r"^\s*(-?\d+),\s*//", blk, re.M)
+        nums = [int(x) for x in nums[-4:]]
+        out.append({"desc": desc, "base": base.split("/")[-1], "life": life, "scheme": int(tex.group(1)) if tex else 0,
+                    "weapon": (wm.group(1).split("::")[-1] if wm else "TotalIDs"),
+                    "guardTimeout": nums[0], "runShootInterval": nums[1], "shotTimeout": nums[2], "hp": nums[3]})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--tmp", help="forge scratch folder of a finished data build (realm specs, terrain)")
     args = ap.parse_args()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
@@ -146,11 +307,24 @@ def main():
         "skeleton": [[n, p, r(list(off))] for n, p, off in humans.SKELETON.joints],
         "hand_to_weapon": r(humans.HAND_TO_WEAPON.tolist(), 4),
         "families": {name: export_family(look) for name, look in humans.FAMILIES.items()},
+        "bodies": {name: export_family_skin(look) for name, look in humans.FAMILIES.items()},
         "clips": export_clips(CLIP_NAMES),
         "props": {k.split("/")[-1]: export_boxes(v) for k, v in {**props.WEAPONS, **props.PICKUPS}.items()},
         "barrel": export_boxes(props.BARREL),
         "maps": [export_map(p, out) for p in maps.MAPS],
     }
+    import realms
+    ids = realms.class_ids()
+    game["persons"] = parse_personatorium()
+    game["logic"] = realms.LOGIC
+    game["roster"] = realms.PERSON
+    game["items"] = realms.ITEM
+    for plan, m in zip(maps.MAPS, game["maps"]):
+        m["scene"] = export_scene(plan, out)
+        m["hd_ground"] = export_hd_ground(plan, out)
+        if args.tmp:
+            m["realm"] = parse_realm(os.path.join(args.tmp, "realms", plan["name"] + ".txt"), ids)
+            m["terrain"] = export_terrain(plan, args.tmp, out)
     with open(os.path.join(out, "game.json"), "w") as f:
         json.dump(game, f, separators=(",", ":"))
     print("webgame: %d maps, %d families, %d clips -> %s" % (len(game["maps"]), len(game["families"]),

@@ -25,7 +25,7 @@ export class FX {
         void main() {
           vC = color;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = size * scale / max(1.0, -mv.z);
+          gl_PointSize = size * scale;   // orthographic view: scale is pixels per world unit
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `

@@ -10,7 +10,7 @@ WORKDIR /src
 COPY . .
 RUN make forge -j"$(nproc)" \
  && python3 tools/forge/build.py --out /data \
- && python3 tools/forge/webgame.py --out /next-data \
+ && python3 tools/forge/webgame.py --out /next-data --tmp /.forge-tmp \
  && mkdir -p /out \
  && mv /data/hd /out/hd \
  && tar -czf /out/psycho-original.tar.gz -C /data . \

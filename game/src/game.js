@@ -1,525 +1,960 @@
-// Game rules: the player, hostiles, weapons, grenades, pickups and barrels.
+// The classic game's rules, ported from the C++:
+//   CDoofus / CPerson (doofus.cpp, person.cpp)   enemies and bystanders
+//   CDude (dude.cpp)                             the player
+//   CCharacter::FireBullets (character.cpp)      bullets and the damage chart
+//   CGrenade, CExplode, CBarrel, CPowerUp        thrown weapons, blasts, pickups
+// Units: realm units (x, z = plan y * sqrt 2), angles in engine degrees
+// (0 = +x / east, 90 = -z / north), time in ms of game time.
 
 import * as THREE from 'three';
-import { SZ, CHEST, PERSON_R, UNIT } from './consts.js';
-import { Rig, propMesh } from './rig.js';
-import { makeBarrel } from './world.js';
+import { CHEST, UNIT } from './consts.js';
+import { Rig, propMesh, WEAPON_PROP } from './rig.js';
+import { LogicTable, NavNet, A } from './logic.js';
 import { sfx } from './audio.js';
 
-export const WEAPONS = {
-  machinegun: { label: 'Machine gun', ammo: 'bullets', delay: 95, pellets: 1, spread: 0.035, dmg: 13, range: 650, sound: 'gun', prop: 'machinegun' },
-  shotgun:    { label: 'Shotgun', ammo: 'shells', delay: 620, pellets: 8, spread: 0.16, dmg: 10, range: 380, sound: 'shotgun', prop: 'shotgun' },
-  grenade:    { label: 'Grenades', ammo: 'grenades', delay: 650, throw: true, prop: 'machinegun' },
-};
-export const WEAPON_ORDER = ['machinegun', 'shotgun', 'grenade'];
+const D2R = Math.PI / 180;
+const mod360 = (a) => ((a % 360) + 360) % 360;
+const atanDeg = (dz, dx) => mod360(Math.atan2(dz, dx) / D2R);   // rspATan(dz, dx)
+const rnd = (n) => Math.floor(Math.random() * n);               // GetRandom() % n
 
-const ENEMY_KINDS = [
-  { family: 'cop', weapon: 'pistol', hp: 45, dmg: 7, delay: 750, burst: 1, spread: 0.10, speed: 95 },
-  { family: 'gnr', weapon: 'shotgun', hp: 55, dmg: 5, delay: 1300, burst: 1, pellets: 5, spread: 0.17, speed: 90, range: 300 },
-  { family: 'swat', weapon: 'submachine', hp: 80, dmg: 5, delay: 120, burst: 4, spread: 0.12, rest: 1300, speed: 100 },
-  { family: 'man', weapon: 'pistol', hp: 35, dmg: 6, delay: 900, burst: 1, spread: 0.13, speed: 105 },
-  { family: 'con', weapon: 'uzi', hp: 50, dmg: 4, delay: 110, burst: 5, spread: 0.15, rest: 1500, speed: 95 },
-  { family: 'rockt', weapon: 'autorifle', hp: 70, dmg: 9, delay: 450, burst: 2, spread: 0.08, rest: 900, speed: 85 },
-];
+// --- constants from the C++ ---------------------------------------------------
+const DOOFUS = {
+  accUser: 150, accDrag: 80, maxVelFore: 80, marchVel: 20,
+  guardDistSQ: 300 * 300, minFightSQ: 80 * 80, medFightSQ: 200 * 200, maxFightSQ: 400 * 400,
+  alignTime: 100, reseekTime: 15000, stuckRecovery: 5000, stuckLimit: 3, yellRadius: 150,
+  helpingTimeout: 1000, delayShootTimeout: 0, nearDeathHP: 31,
+};
+const DUDE = { accUser: 1000, accDrag: 1000, maxFore: 85, maxForeFast: 120, hp: 500, msBetweenBullets: 1000 / 6 };
+const BULLET_RANGE = 400, SHELL_RANGE = 200, SHOTS_PER_SHELL = 7, FIRE_SWAY_Y = 15;
+// ms_asBulletDamageChart[shooterIsDude<<3 | targetIsDude<<2 | weapon]
+const DAMAGE = [10, 10, 10, 10, 10, 10, 10, 7, 10, 15, 8, 10, 10, 10, 10, 10];
+const WEAPON_KIND = { CPistolID: 0, CSmallPistolID: 0, CMachineGunID: 1, CUziID: 1, CAutoRifleID: 1, CShotGunID: 2, CDoubleBarrelID: 2, CAssaultWeaponID: 3 };
+const SHOOT_INTERVAL = { CShotGunID: 2000, CDoubleBarrelID: 2000, CUziID: 100, CAutoRifleID: 100, CMachineGunID: 100, CAssaultWeaponID: 100, CSmallPistolID: 300, CPistolID: 300 };
+const GRAVITY = -(25 * 9.8);                     // reality.h, pixels/s^2
+const GRENADE = { vertVel: 30, horizVel: 200, fuse: 1500, drag: 300, minBounce: 40, bounce: -0.2 };
+const BLAST_RADIUS = 30;                          // CExplode::ms_sBlastRadius
+const HIT_R = 14;                                 // a person's collision sphere (on the ground plane)
+const ITEM = { 0: 'bullets', 1: 'grenades', 3: 'missiles', 5: 'shells', 8: 'health', 10: 'machinegun', 12: 'shotgun' };
 
 const tmpV = new THREE.Vector3();
 
-function angTo(ax, az, bx, bz) { return Math.atan2(bz - az, bx - ax); }
-function angDiff(a, b) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; }
+// --- characters -----------------------------------------------------------------
 
-class Person {
-  constructor(game, x, z, family, scheme, weapon) {
+class Character {
+  constructor(game, x, z, rot, family, scheme, weaponProp) {
     this.game = game;
-    this.x = x; this.z = z;
-    this.angle = 0;          // facing (radians, world xz: 0 = +x, pi/2 = +z)
-    this.rig = new Rig(game.data, game.pal, family, scheme, weapon);
+    this.x = x; this.z = z; this.y = 0;
+    this.rot = rot;
+    this.vel = 0; this.acc = 0; this.drag = 0;
+    this.rig = new Rig(game.data, game.pal, family, scheme, weaponProp);
     game.scene.add(this.rig.group);
-    this.anim = 'stand'; this.animT = Math.random() * 2000; this.animLoop = true;
-    this.dead = false; this.deadT = 0;
-    this.moving = false; this.shootT = -1e9;
-    this.hitT = -1e9;
-    this.vx = 0; this.vz = 0;   // knockback
+    this.anim = 'stand'; this.animTime = 0; this.animLoop = true;
+    this.dead = false;
   }
 
-  setAnim(name, loop = true) {
-    if (this.anim !== name) { this.anim = name; this.animT = 0; this.animLoop = loop; }
+  setAnim(name, loop = true, keepTime = false) {
+    if (this.anim !== name) { this.anim = name; if (!keepTime) this.animTime = 0; }
+    this.animLoop = loop;
+  }
+
+  animDone() { return this.animTime > this.rig.duration(this.anim); }
+
+  // CThing3d::DeluxeUpdatePosVel along this.rot, blocked by terrain.
+  // Returns true if it moved.
+  updatePosVel(dt, maxFore, maxBack = -maxFore, rotDeg = this.rot) {
+    const s = dt / 1000;
+    if (this.acc) this.vel += this.acc * s;
+    else if (this.drag) {
+      const v0 = this.vel;
+      this.vel += this.drag * s;
+      if (Math.sign(v0) !== Math.sign(this.vel)) this.vel = 0;
+    }
+    this.vel = Math.max(maxBack, Math.min(maxFore, this.vel));
+    if (!this.vel) return false;
+    const d = this.vel * s, a = rotDeg * D2R;
+    const nx = this.x + Math.cos(a) * d, nz = this.z - Math.sin(a) * d;
+    const w = this.game.world;
+    if (w.canStand(nx, nz, this.y)) { this.x = nx; this.z = nz; return true; }
+    return false;
   }
 
   place(dt) {
-    // Knockback slides.
-    if (this.vx || this.vz) {
-      [this.x, this.z] = this.game.world.collide(this.x + this.vx * dt, this.z + this.vz * dt, PERSON_R * 0.6);
-      const k = Math.max(0, 1 - 5 * dt);
-      this.vx *= k; this.vz *= k;
-      if (Math.abs(this.vx) + Math.abs(this.vz) < 2) this.vx = this.vz = 0;
-    }
-    this.animT += dt * 1000;
-    this.rig.pose(this.anim, this.animT, this.animLoop);
+    this.rig.pose(this.anim, this.animTime, this.animLoop);
     const g = this.rig.group;
-    g.position.set(this.x, 0, this.z);
-    // Model faces +x; rotation.y = -angle turns +x to (cos a, sin a) in xz.
-    g.rotation.y = -this.angle;
+    g.position.set(this.x, this.y, this.z);
+    g.rotation.y = this.rot * D2R;
   }
+
+  muzzle() { return this.rig.muzzle(tmpV).clone(); }
 
   remove() { this.game.scene.remove(this.rig.group); }
 }
 
-export class Player extends Person {
-  constructor(game, x, z) {
-    super(game, x, z, 'main', 0, 'machinegun');
-    this.hp = 100; this.maxHp = 100;
-    this.armor = 0;
-    this.ammo = { bullets: 300, shells: 24, grenades: 6 };
-    this.weapon = 'machinegun';
-    this.fireT = 0;
-    this.speed = 150;
+// CDoofus + CPerson.
+export class Person extends Character {
+  constructor(game, spec, info) {
+    const weapon = spec.weapon && spec.weapon !== 'None' ? spec.weapon : (info.weapon !== 'TotalIDs' ? info.weapon : null);
+    super(game, spec.x, spec.z, spec.rot, info.base, info.scheme || 0, weapon ? WEAPON_PROP[weapon] : null);
+    this.info = info;
+    this.type = spec.type;
+    this.civilian = info.life === 'Civilian';
+    this.weaponType = weapon || 'TotalIDs';
+    this.hp = info.hp;
+    this.logic = game.logic[spec.logic] || game.logic.hostile;
+    this.state = 'Guard';
+    this.action = A.Guard; this.suggested = A.Guard;
+    this.timer = game.time + 500;
+    this.evalTimer = game.time + rnd(500);
+    this.shootTimer = 0;
+    this.shotTimeout = 0;
+    this.stuckTimeout = 0;
+    this.stuckCounter = 0;
+    this.alignTimer = 0;
+    this.lastHelpCall = 0;
+    this.panic = false;
+    this.guardTimeout = info.guardTimeout;
+    this.shotReactionTimeout = info.shotTimeout;
+    this.acc = DOOFUS.accUser;
+    this.nextState = 'Guard';
+    this.prevState = 'Guard'; this.prevAnim = 'stand';
+    this.destState = 'Guard';
+    this.destBouy = 0; this.nextBouy = 0; this.nextX = this.x; this.nextZ = this.z;
+    this.rotateDir = 0;
+    this.recentlyStuck = false;
+    this.distRemaining = 0;
+    this.usBlood = 0;
+    this.bitsAlmostDead = false;
   }
 
-  setWeapon(w) {
-    if (this.weapon === w || this.dead) return;
-    this.weapon = w;
-    const rig = this.rig;
-    if (rig.weapon) rig.joints.hand_r.remove(rig.weapon);
-    const p = propMesh(this.game.data, WEAPONS[w].throw ? 'grenade' : WEAPONS[w].prop, this.game.pal, rig.weapon.material);
-    p.matrixAutoUpdate = false;
-    p.matrix.fromArray(this.game.data.hand_to_weapon.flat()).transpose();
-    rig.joints.hand_r.add(p);
-    rig.weapon = p;
-    this.game.hudDirty = true;
+  get hostile() { return !this.civilian; }
+
+  nearestDude() { return this.game.nearestDude(this); }
+
+  sqDistanceToDude() {
+    const d = this.nearestDude();
+    return d ? (d.x - this.x) ** 2 + (d.z - this.z) ** 2 : 0;
   }
 
-  update(dt, input) {
-    const g = this.game;
-    if (this.dead) {
-      this.deadT += dt;
-      this.place(dt);
-      return;
-    }
-    // Move (screen relative: the classic camera looks north).
-    let mx = input.move.x, mz = input.move.z;
-    const ml = Math.hypot(mx, mz);
-    if (ml > 1) { mx /= ml; mz /= ml; }
-    const sp = this.speed * (input.walk ? 0.5 : 1);
-    this.moving = ml > 0.1;
-    if (this.moving) {
-      [this.x, this.z] = g.world.collide(this.x + mx * sp * dt, this.z + mz * sp * dt, PERSON_R);
-    }
-    // Aim.
-    if (input.aim) this.angle = angTo(this.x, this.z, input.aim.x, input.aim.z);
-    else if (this.moving) this.angle = Math.atan2(mz, mx);
-    // Fire.
-    this.fireT -= dt * 1000;
-    const W = WEAPONS[this.weapon];
-    if (input.fire && this.fireT <= 0) {
-      if (this.ammo[W.ammo] <= 0) {
-        sfx.empty();
-        this.fireT = 250;
-        // Switch to something with ammo.
-        const next = WEAPON_ORDER.find(w => this.ammo[WEAPONS[w].ammo] > 0);
-        if (next) this.setWeapon(next);
-      } else if (W.throw) {
-        this.ammo.grenades--;
-        this.fireT = W.delay;
-        this.shootT = g.time;
-        g.throwGrenade(this, input.aim ? input.aim : { x: this.x + Math.cos(this.angle) * 200, z: this.z + Math.sin(this.angle) * 200 });
-        this.setAnim('grenade', false);
-        g.hudDirty = true;
-      } else {
-        this.ammo[W.ammo]--;
-        this.fireT = W.delay;
-        this.shootT = g.time;
-        g.fire(this, W.pellets, W.spread, W.dmg, W.range);
-        sfx[W.sound](1, 0);
-        g.hudDirty = true;
-      }
-    }
-    if (input.throwNade && this.fireT <= 0 && this.ammo.grenades > 0) {
-      this.ammo.grenades--;
-      this.fireT = 600;
-      this.shootT = g.time;
-      g.throwGrenade(this, input.aim || { x: this.x + Math.cos(this.angle) * 200, z: this.z + Math.sin(this.angle) * 200 });
-      this.setAnim('grenade', false);
-      g.hudDirty = true;
-    }
-    // Animation.
-    if (this.anim === 'grenade' && this.animT < 700) { /* finish the throw */ }
-    else if (this.moving) {
-      // Facing vs moving: run backwards when moving against the aim.
-      this.setAnim(g.time - this.shootT < 300 || input.fire ? 'runshoot' : 'run');
-    } else if (g.time - this.shootT < 250) this.setAnim('shoot');
-    else this.setAnim('stand');
-    this.place(dt);
+  findDirection() {
+    const d = this.nearestDude();
+    return d ? atanDeg(this.z - d.z, d.x - this.x) : this.rot;
   }
 
-  damage(n, fromX, fromZ, kind) {
-    if (this.dead || this.game.god) return;
-    if (this.armor > 0) { const a = Math.min(this.armor, n * 0.6); this.armor -= a; n -= a; }
-    this.hp -= n;
-    this.hitT = this.game.time;
-    this.game.hurtFlash = 1;
-    if (Math.random() < 0.3) sfx.hurt();
-    this.game.hudDirty = true;
-    if (this.hp <= 0) {
-      this.hp = 0;
-      this.dead = true;
-      this.setAnim(kind === 'blast' ? 'blownup' : 'die', false);
-      this.game.fx.bloodPool(this.x, this.z, 22);
-      this.game.onPlayerDied();
+  // CDoofus::TryClearDirection: is a 200 unit path in this direction walkable?
+  tryClearDirection(rot, variance) {
+    let r = rot;
+    for (let tries = 0; tries < 2; tries++) {
+      if (this.pathClearDir(r, 200)) return r;
+      r = tries === 0 ? mod360(r + variance / 2) : mod360(r - variance);
+    }
+    return null;
+  }
+
+  pathClearDir(rot, range) {
+    const w = this.game.world, a = rot * D2R;
+    for (let s = 10; s <= range; s += 10) {
+      if (!w.canStand(this.x + Math.cos(a) * s, this.z - Math.sin(a) * s, this.y)) return false;
+    }
+    return true;
+  }
+
+  // CDoofus::TryClearShot: terrain only, from the muzzle, to the dude's range.
+  tryClearShot(rot, variance) {
+    const m = this.muzzle();
+    const range = Math.sqrt(this.sqDistanceToDude());
+    let r = rot;
+    for (let tries = 0; tries < 2; tries++) {
+      if (this.game.world.clearDistance(m.x, m.y, m.z, r, range, 3) >= range - 3) return true;
+      r = tries === 0 ? mod360(r + variance / 2) : mod360(r - variance);
+    }
+    return false;
+  }
+
+  reevaluate() {
+    if (this.suggested === this.action || ['BlownUp', 'Die', 'Dead', 'Writhing'].includes(this.state)) return false;
+    switch (this.suggested) {
+      case A.Guard:
+        if (!['stand', 'crouch', 'search', 'idle'].includes(this.anim)) this.setAnim('stand');
+        this.state = 'Guard'; this.action = A.Guard; return true;
+      case A.Advance:
+        if (this.action !== A.AdvanceHold) { this.state = 'Hunt'; this.action = A.Advance; return true; }
+        return false;
+      case A.Retreat: this.state = 'Retreat'; this.action = A.Retreat; return true;
+      case A.Engage: this.state = 'Engage'; this.action = A.Engage; return true;
+      case A.Walk: this.state = 'WalkBegin'; this.action = A.Walk; return true;
+      case A.March: this.state = 'March'; this.action = A.March; return true;
+      case A.Panic: this.state = 'PanicBegin'; this.action = A.Panic; return true;
+      case A.Help: this.state = 'Helping'; this.action = A.Help; this.timer = 0; return true;
+      default: return false;   // Popout, Run&Shoot, Hide need pylons, which these levels don't have.
     }
   }
-}
 
-export class Enemy extends Person {
-  constructor(game, x, z, kindIdx) {
-    const k = ENEMY_KINDS[kindIdx % ENEMY_KINDS.length];
-    super(game, x, z, k.family, kindIdx, k.weapon);
-    this.k = k;
-    this.hp = k.hp;
-    this.home = { x, z };
-    this.state = 'idle';
-    this.target = null;
-    this.thinkT = Math.random() * 1000;
-    this.burstLeft = 0;
-    this.fireT = 500 + Math.random() * 1000;
-    this.strafe = Math.random() < 0.5 ? 1 : -1;
-    this.lastSeen = null;
-    this.angle = Math.random() * Math.PI * 2;
-    this.wander = null;
+  startShoot(next) {
+    this.shootClip = this.weaponType === 'CGrenadeID' ? 'grenade' : this.weaponType === 'CRocketID' ? 'missile' : 'shoot';
+    this.setAnim(this.shootClip, false);
+    this.rot = this.findDirection();
+    this.state = 'Shoot';
+    this.nextState = next;
+    this.thrown = false;
   }
 
   update(dt) {
-    const g = this.game, p = g.player;
-    if (this.dead) {
-      this.deadT += dt;
-      if (this.anim === 'die' && this.animT > 1100 && Math.random() < dt * 0.3 && this.deadT < 6) this.setAnim('writhing');
-      else if (this.anim === 'writhing' && this.animT > 1400) this.setAnim('die', false), this.animT = 9999;
-      this.place(dt);
-      return;
+    const g = this.game, now = g.time;
+    if (this.state === 'Dead') { this.place(dt); return; }
+    if (now > this.evalTimer && !['BlownUp', 'Die', 'Writhing', 'Dead'].includes(this.state)) {
+      this.evalTimer = now + 500 + rnd(500);
+      this.logic.evaluate(this);
     }
-    const dist = Math.hypot(p.x - this.x, p.z - this.z);
-    this.thinkT -= dt * 1000;
-    if (this.thinkT <= 0) {
-      this.thinkT = 180 + Math.random() * 120;
-      this.sees = !p.dead && dist < 520 && g.world.clear(this.x, this.z, p.x, p.z, CHEST);
-      if (this.sees) { this.lastSeen = { x: p.x, z: p.z }; if (this.state === 'idle') this.alert(); }
-      if (Math.random() < 0.1) this.strafe = -this.strafe;
+    const fn = this['s_' + this.state.replace(/Next$/, 'Next')];
+    switch (this.state) {
+      case 'HuntNext': case 'MoveNext': case 'MarchNext': case 'WalkNext': this.s_MoveNext(dt); break;
+      default: if (fn) fn.call(this, dt); else this.state = 'Guard';
     }
-    let mx = 0, mz = 0, speed = this.k.speed;
-    if (this.state === 'idle') {
-      // Amble around home.
-      if (!this.wander || Math.hypot(this.wander.x - this.x, this.wander.z - this.z) < 8 || Math.random() < dt * 0.15) {
-        const a = Math.random() * Math.PI * 2, r = Math.random() * 70;
-        this.wander = Math.random() < 0.4 ? null : { x: this.home.x + Math.cos(a) * r, z: this.home.z + Math.sin(a) * r };
-      }
-      if (this.wander) {
-        mx = this.wander.x - this.x; mz = this.wander.z - this.z;
-        speed *= 0.35;
-      }
-    } else if (!p.dead) {
-      const want = this.k.range || 230;
-      if (this.sees) {
-        const ux = (p.x - this.x) / dist, uz = (p.z - this.z) / dist;
-        if (dist > want + 40) { mx = ux; mz = uz; }
-        else if (dist < want * 0.55) { mx = -ux; mz = -uz; }
-        mx += -uz * this.strafe * 0.8; mz += ux * this.strafe * 0.8;
-        this.angle = angTo(this.x, this.z, p.x, p.z);
-      } else if (this.lastSeen) {
-        mx = this.lastSeen.x - this.x; mz = this.lastSeen.z - this.z;
-        if (Math.hypot(mx, mz) < 12) { this.lastSeen = null; this.lostT = g.time; }
-      } else if (g.time - (this.lostT || 0) > 3000) {
-        // Hunt: head towards the player's rough position.
-        mx = p.x - this.x; mz = p.z - this.z;
-        speed *= 0.7;
-      }
-    }
-    // Hit stun.
-    if (g.time - this.hitT < 220) { mx = mz = 0; }
-    const ml = Math.hypot(mx, mz);
-    this.moving = ml > 0.01;
-    if (this.moving) {
-      mx /= ml; mz /= ml;
-      this.steer(mx, mz, speed * dt);
-      if (!this.sees || this.state === 'idle') this.angle += angDiff(this.angle, Math.atan2(mz, mx)) * Math.min(1, dt * 8);
-    }
-    // Separation from other people.
-    for (const o of g.enemies) {
-      if (o === this || o.dead) continue;
-      const dx = this.x - o.x, dz = this.z - o.z, d = Math.hypot(dx, dz);
-      if (d < PERSON_R * 2 && d > 0.01) { this.x += dx / d * (PERSON_R * 2 - d) * 0.5; this.z += dz / d * (PERSON_R * 2 - d) * 0.5; }
-    }
-    // Shoot.
-    this.fireT -= dt * 1000;
-    if (this.state === 'combat' && this.sees && this.fireT <= 0 && !p.dead) {
-      const k = this.k;
-      g.fire(this, k.pellets || 1, k.spread * (p.moving ? 1.6 : 1), k.dmg * 0.6, 600);
-      const pan = Math.max(-1, Math.min(1, (this.x - p.x) / 400));
-      const vol = Math.max(0.15, 1 - dist / 900);
-      (k.weapon === 'shotgun' ? sfx.shotgun : k.burst > 1 ? sfx.gun : sfx.pistol)(vol * 0.7, pan);
-      this.shootT = g.time;
-      if (this.burstLeft <= 0) this.burstLeft = k.burst;
-      this.burstLeft--;
-      this.fireT = this.burstLeft > 0 ? k.delay : (k.rest || k.delay) * (0.8 + Math.random() * 0.6);
-    }
-    // Animation.
-    if (g.time - this.hitT < 260) this.setAnim('shot', false);
-    else if (this.moving) this.setAnim(this.state === 'idle' ? 'walk' : (this.sees ? 'runshoot' : 'run'));
-    else if (g.time - this.shootT < 300) this.setAnim('shoot');
-    else this.setAnim(this.state === 'idle' ? 'idle' : 'stand');
     this.place(dt);
   }
 
-  steer(mx, mz, step) {
-    const w = this.game.world;
-    for (const off of [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8]) {
-      const a = Math.atan2(mz, mx) + off * (this.strafe);
-      const nx = this.x + Math.cos(a) * step, nz = this.z + Math.sin(a) * step;
-      const [cx, cz] = w.collide(nx, nz, PERSON_R);
-      if (Math.hypot(cx - this.x, cz - this.z) > step * 0.6) { this.x = cx; this.z = cz; return; }
+  // --- states ---------------------------------------------------------------
+  s_Guard(dt) {
+    const now = this.game.time;
+    this.action = A.Guard;
+    this.rot = this.findDirection();
+    // RunIdleAnimation.
+    if (this.anim !== 'stand' && this.anim !== 'idle') this.setAnim('stand');
+    this.animTime += dt;
+    if (this.anim === 'stand' && this.animDone() && Math.random() < 0.3) this.setAnim('idle');
+    else if (this.anim === 'idle' && this.animDone()) this.setAnim('stand');
+    if (now > this.timer) {
+      this.timer = now + this.guardTimeout;
+      if (this.nearestDude() && this.sqDistanceToDude() < DOOFUS.guardDistSQ && this.weaponType !== 'TotalIDs') {
+        if (this.tryClearShot(this.rot, 20)) { this.startShoot('Guard'); this.timer = now + 1000; }
+      }
+    } else this.reevaluate();
+  }
+
+  s_Shoot(dt) {
+    const g = this.game, now = g.time;
+    const wt = this.weaponType;
+    if (wt in WEAPON_KIND) {
+      const ev = this.rig.event(this.shootClip, this.animTime);
+      if (ev > 0 && now > this.shootTimer) {
+        g.fireBullets(this);
+        this.shootTimer = now + (SHOOT_INTERVAL[wt] || 300);
+      }
+    } else if (wt === 'CGrenadeID' || wt === 'CRocketID') {
+      // WhileHoldingWeapon: release on the clip's event.
+      if (!this.thrown && this.rig.event(this.shootClip, this.animTime) >= 2) {
+        this.thrown = true;
+        const d = this.nearestDude();
+        if (d) g.throwGrenade(this, Math.sqrt(this.sqDistanceToDude()));
+      }
+    }
+    if (this.animDone() || wt === 'TotalIDs') this.state = this.nextState;
+    else this.animTime += dt;
+  }
+
+  s_DelayShoot() {
+    const now = this.game.time;
+    if (now > this.timer) {
+      if (this.tryClearShot(this.rot, 20) && this.nearestDude()) this.startShoot(this.nextState);
+      else this.state = this.nextState;
     }
   }
 
-  alert() {
-    if (this.state === 'combat') return;
-    this.state = 'combat';
-    this.fireT = 800 + Math.random() * 800;
-    // Shout to friends nearby.
-    for (const o of this.game.enemies) {
-      if (o !== this && !o.dead && o.state === 'idle' && Math.hypot(o.x - this.x, o.z - this.z) < 200) {
-        o.state = 'combat'; o.lastSeen = { x: this.game.player.x, z: this.game.player.z }; o.fireT = 1200 + Math.random() * 1200;
+  s_Engage() {
+    this.rot = this.findDirection();
+    this.state = 'PositionSet';
+    this.stuckCounter = 0;
+  }
+
+  s_PositionSet() {
+    if (this.reevaluate()) return;
+    const now = this.game.time;
+    const varRot = rnd(40);
+    let target = this.sqDistanceToDude();
+    if (target < DOOFUS.minFightSQ || target > DOOFUS.maxFightSQ) target = DOOFUS.medFightSQ;
+    let found = null, turn = 0;
+    for (let k = 0; k < 8 && found === null; k++) {
+      let test;
+      switch (k) {
+        case 0: test = varRot & 1 ? this.rot + 40 + varRot : this.rot - 40 - varRot; turn = 40 + varRot; break;
+        case 1: test = varRot & 1 ? this.rot - 40 - varRot : this.rot + 40 + varRot; break;
+        case 2: test = varRot & 1 ? this.rot + 20 + varRot : this.rot - 20 - varRot; turn = 20 + varRot; break;
+        case 3: test = varRot & 1 ? this.rot - 20 - varRot : this.rot + 20 + varRot; break;
+        case 4: test = this.rot + 95; break;
+        case 5: test = this.rot - 95; break;
+        case 6: test = this.rot; break;
+        default: test = this.rot + 180;
+      }
+      const r = this.tryClearDirection(mod360(test), 30);
+      if (r !== null) {
+        found = r;
+        if (k < 4) {
+          this.distRemaining = 2 * Math.PI * Math.sqrt(target) * ((180 - 2 * turn) / 360);
+          this.timer = now + 1000 * (this.distRemaining / DOOFUS.maxVelFore);
+        } else this.timer = 800 + rnd(400);   // (sic: not added to the time, as in the original)
+      }
+    }
+    if (found !== null) {
+      this.rot = found;
+      this.acc = DOOFUS.accUser;
+      this.state = 'PositionMove';
+      this.setAnim('run');
+    } else {
+      this.rot = this.findDirection();
+      if (this.nearestDude()) {
+        this.state = 'DelayShoot';
+        this.timer = now + DOOFUS.delayShootTimeout;
+        this.nextState = 'PositionSet';
+        if (++this.stuckCounter > DOOFUS.stuckLimit) {
+          this.stuckCounter = 0;
+          this.stuckTimeout = now + DOOFUS.stuckRecovery;
+          this.reevaluate();
+        }
       }
     }
   }
 
-  damage(n, fromX, fromZ, kind) {
-    if (this.dead) return;
-    this.hp -= n;
-    this.hitT = this.game.time;
-    this.lastSeen = { x: this.game.player.x, z: this.game.player.z };
-    this.alert();
-    const a = angTo(fromX, fromZ, this.x, this.z);
-    if (kind === 'blast') { this.vx += Math.cos(a) * 260; this.vz += Math.sin(a) * 260; }
-    else { this.vx += Math.cos(a) * 30; this.vz += Math.sin(a) * 30; }
-    if (this.hp <= 0) {
-      this.dead = true;
-      this.angle = a + Math.PI;   // fall away from the shot
-      this.setAnim(kind === 'blast' ? 'blownup' : 'die', false);
-      this.game.fx.bloodPool(this.x + Math.cos(a) * 20, this.z + Math.sin(a) * 20, 16 + Math.random() * 8);
-      const p = this.game.player;
-      sfx.scream(Math.max(0.2, 1 - Math.hypot(p.x - this.x, p.z - this.z) / 700), Math.max(-1, Math.min(1, (this.x - p.x) / 400)));
-      this.game.onEnemyDied(this);
+  s_PositionMove(dt) {
+    const now = this.game.time;
+    if (now > this.timer) {
+      this.rot = this.findDirection();
+      if (this.tryClearShot(this.rot, 20) && this.nearestDude() && this.weaponType !== 'TotalIDs') this.startShoot('PositionSet');
+      else this.state = 'PositionSet';
+    } else {
+      const moved = this.updatePosVel(dt, DOOFUS.maxVelFore);
+      this.animTime += dt;
+      if (this.vel !== 0 && !moved) this.rot = mod360(this.rot + ((this.rot | 0) & 1 ? 20 : -20));
     }
   }
+
+  s_Hunt() {
+    const net = this.game.nav;
+    this.destState = 'HuntHold';
+    const d = this.nearestDude();
+    if (d) this.destBouy = net.nearest(d.x, d.z);
+    this.nextBouy = net.nearest(this.x, this.z);
+    const b = net.get(this.nextBouy);
+    if (b) {
+      this.nextX = b.x; this.nextZ = b.z;
+      this.state = 'HuntNext';
+      this.timer = this.game.time + DOOFUS.reseekTime;
+    } else { this.state = 'Guard'; this.action = A.Guard; }
+  }
+
+  s_HuntHold() {
+    this.action = A.AdvanceHold;
+    if (this.reevaluate()) return;
+    const now = this.game.time, net = this.game.nav;
+    if (now > this.timer) {
+      this.timer = now + 1000;
+      const d = this.nearestDude();
+      if (d) this.destBouy = net.nearest(d.x, d.z);
+      this.nextBouy = net.nearest(this.x, this.z);
+      if (this.nextBouy !== this.destBouy) {
+        const b = net.get(this.nextBouy);
+        if (b) {
+          this.nextX = b.x; this.nextZ = b.z;
+          this.timer = now + DOOFUS.reseekTime;
+          this.state = 'HuntNext';
+          this.action = A.Advance;
+        }
+      } else if (d && this.sqDistanceToDude() < DOOFUS.guardDistSQ && this.weaponType !== 'TotalIDs') {
+        this.startShoot('HuntHold');
+        this.timer = now + this.guardTimeout;
+      }
+    }
+    if (this.anim !== 'stand') this.setAnim('stand');
+    this.animTime += 16;
+  }
+
+  alignToBouy() {
+    const now = this.game.time, net = this.game.nav;
+    if (now > this.alignTimer || this.recentlyStuck) {
+      if (this.recentlyStuck) {
+        this.recentlyStuck = false;
+        this.nextBouy = net.nearest(this.x, this.z);
+        const b = net.get(this.nextBouy);
+        if (b) { this.nextX = b.x; this.nextZ = b.z; }
+      }
+      this.alignTimer = now + DOOFUS.alignTime;
+      this.rot = atanDeg(this.z - this.nextZ, this.nextX - this.x);
+    }
+  }
+
+  s_MoveNext(dt) {
+    if (this.reevaluate()) return;
+    const now = this.game.time, net = this.game.nav;
+    const walking = this.state === 'MarchNext' || this.state === 'WalkNext';
+    if (walking) { this.setAnim('walk'); this.vel = DOOFUS.marchVel; } else this.setAnim('run');
+    this.animTime += dt;
+    this.alignToBouy();
+    this.acc = DOOFUS.accUser;
+    const moved = this.updatePosVel(dt, walking ? DOOFUS.marchVel : DOOFUS.maxVelFore);
+    if (!moved) {
+      this.rot = mod360(this.rot + (this.rotateDir ? 20 : -20));
+      this.alignTimer = now + DOOFUS.alignTime;
+      this.recentlyStuck = true;
+    } else this.rotateDir = rnd(2);
+    if ((this.x - this.nextX) ** 2 + (this.z - this.nextZ) ** 2 < 25) {
+      const next = net.next(this.nextBouy, this.destBouy);
+      if (next === 0 || next === 255) {
+        this.state = this.destState;
+        this.action = { Engage: A.Engage, Guard: A.Guard, March: A.March, Walk: A.Walk }[this.state] ?? this.action;
+      } else if (now > this.timer || next === 255) {
+        if (this.state === 'HuntNext') this.state = 'Hunt';
+        else this.timer = now + DOOFUS.reseekTime;
+      } else {
+        this.nextBouy = next;
+        const b = net.get(next);
+        this.nextX = b.x; this.nextZ = b.z;
+      }
+    }
+  }
+
+  s_Retreat() {
+    const net = this.game.nav;
+    this.destState = 'Guard';
+    this.destBouy = net.randomBouy();
+    this.nextBouy = net.nearest(this.x, this.z);
+    const b = net.get(this.nextBouy);
+    if (b) { this.nextX = b.x; this.nextZ = b.z; this.state = 'MoveNext'; this.action = A.Retreat; }
+    else { this.state = 'Engage'; this.action = A.Engage; }
+  }
+
+  s_PanicBegin() {
+    const net = this.game.nav;
+    this.setAnim('run');
+    this.destState = 'PanicContinue';
+    this.panic = true;
+    this.destBouy = net.randomBouy();
+    this.nextBouy = net.nearest(this.x, this.z);
+    const b = net.get(this.nextBouy);
+    if (b) { this.nextX = b.x; this.nextZ = b.z; this.state = 'MoveNext'; }
+  }
+
+  s_PanicContinue() { this.state = 'PanicBegin'; }
+
+  s_WalkBegin() {
+    const net = this.game.nav;
+    this.destState = 'WalkContinue';
+    this.destBouy = net.randomBouy();
+    this.nextBouy = net.nearest(this.x, this.z);
+    const b = net.get(this.nextBouy);
+    if (b) { this.nextX = b.x; this.nextZ = b.z; this.state = 'WalkNext'; }
+    else this.state = 'Guard';
+  }
+
+  s_WalkContinue() { this.state = 'WalkBegin'; }
+
+  s_March() { this.state = 'WalkBegin'; }
+
+  s_Helping() {
+    const now = this.game.time;
+    if (now > this.timer) {
+      this.action = A.Help;
+      this.timer = now + DOOFUS.helpingTimeout;
+      if (this.nearestDude() && this.sqDistanceToDude() <= DOOFUS.yellRadius && this.tryClearShot(this.rot, 20)) {
+        this.startShoot('Helping');
+        this.timer = now + DOOFUS.helpingTimeout;
+      }
+    } else this.reevaluate();
+  }
+
+  s_Shot(dt) {
+    if (this.hp > DOOFUS.nearDeathHP) {
+      if (this.animDone()) { this.state = this.prevState; this.setAnim(this.prevAnim); }
+      else this.animTime += dt;
+    } else {
+      this.state = 'Die';
+      this.setAnim('die', false);
+    }
+  }
+
+  s_BlownUp(dt) {
+    // CCharacter::WhileBlownUp: fly up and fall back down.
+    const s = dt / 1000;
+    this.animTime += dt;
+    this.vy += GRAVITY * s;
+    this.y += this.vy * s;
+    const nx = this.x + this.bvx * s, nz = this.z + this.bvz * s;
+    if (this.game.world.canStand(nx, nz, this.y, 200)) { this.x = nx; this.z = nz; }
+    if (this.y <= 0 && this.vy < 0) {
+      this.y = 0;
+      this.state = 'Dead';
+      this.game.fx.bloodPool(this.x, this.z, 16);
+    }
+  }
+
+  s_Die(dt) {
+    this.bitsAlmostDead = true;
+    if (this.animDone()) {
+      if (this.hp > 0) {
+        this.state = 'Writhing';
+        this.setAnim('writhing');
+        this.writheTimer = 0;
+      } else this.state = 'Dead';
+    } else this.animTime += dt;
+  }
+
+  s_Writhing(dt) {
+    const now = this.game.time;
+    if (this.animTime > this.rig.duration('writhing')) {
+      if (--this.hp <= 0) {
+        this.state = 'Die';
+        this.setAnim('die', false); this.animTime = this.rig.duration('die');
+      } else {
+        this.animTime %= this.rig.duration('writhing');
+        if ((++this.usBlood % 2) === 0) this.game.fx.bloodPool(this.x, this.z, 10 + rnd(8));
+        if (now >= (this.writheTimer || 0)) { sfx.scream(this.game.volumeAt(this.x, this.z) * 0.4, this.game.panAt(this.x)); this.writheTimer = now + 2500 + rnd(2000); }
+      }
+    } else this.animTime += dt;
+  }
+
+  // --- messages -------------------------------------------------------------
+  onShot(dmg, angle, shooter) {
+    this.hp -= dmg;
+    const g = this.game, now = g.time;
+    if (['BlownUp', 'Die', 'Dead'].includes(this.state)) return;
+    this.yellForHelp();
+    this.panic = true;
+    if (this.state === 'Writhing') {
+      // Shot while writhing: executed.
+      this.hp = 0;
+      this.state = 'Die';
+      this.setAnim('die', false); this.animTime = this.rig.duration('die');
+    } else if (now > this.shotTimeout) {
+      this.shotTimeout = now + this.shotReactionTimeout;
+      sfx.hurt(g.volumeAt(this.x, this.z) * 0.5);
+      if (this.state !== 'Shot') {
+        this.prevState = this.state; this.prevAnim = this.anim;
+        this.state = 'Shot';
+        this.setAnim('shot', false);
+      }
+    }
+    g.fx.blood(this.x, CHEST, this.z, Math.cos(angle * D2R), -Math.sin(angle * D2R), 10);
+    g.noteHit(this);
+  }
+
+  onExplosion(x, z) {
+    if (['BlownUp', 'Die', 'Dead'].includes(this.state)) return;
+    this.state = 'BlownUp';
+    this.setAnim('blownup', false);
+    this.hp = 0;
+    const a = Math.atan2(this.z - z, this.x - x);
+    this.vy = 180 + rnd(80);       // CExplode::ms_sProjectVelocity
+    this.bvx = Math.cos(a) * 60; this.bvz = Math.sin(a) * 60;
+    this.game.fx.blood(this.x, 20, this.z, Math.cos(a), Math.sin(a), 24);
+    sfx.scream(this.game.volumeAt(this.x, this.z), this.game.panAt(this.x));
+    this.game.noteHit(this);
+  }
+
+  onHelp() {
+    this.lastHelpCall = this.game.time;
+    this.panic = true;
+  }
+
+  yellForHelp() {
+    const w = this.game.world;
+    for (const o of this.game.people) {
+      if (o === this || o.dead || o.civilian !== this.civilian && false) continue;
+      if ((o.x - this.x) ** 2 + (o.z - this.z) ** 2 > DOOFUS.yellRadius ** 2) continue;
+      if (w.pathClear(this.x, this.y, this.z, o.x, o.z, 3, 0)) o.onHelp();
+    }
+  }
+
+  get alive() { return !['Die', 'Dead', 'Writhing', 'BlownUp'].includes(this.state); }
+  get counted() { return ['Dead', 'BlownUp'].includes(this.state) || (this.state === 'Die' && this.hp <= 0) || this.state === 'Writhing'; }
 }
 
-export class Game {
-  constructor(scene, data, pal, world, fx) {
-    this.scene = scene; this.data = data; this.pal = pal; this.world = world; this.fx = fx;
-    this.time = 0;
-    this.enemies = [];
-    this.pickups = [];
-    this.grenades = [];
-    this.barrels = [];
-    this.stats = { shots: 0, hits: 0, kills: 0 };
-    this.messages = [];
-    this.hurtFlash = 0;
-    this.hudDirty = true;
-    this.over = null;  // 'won' | 'dead'
-    const plan = world.plan;
-    const pt = (q) => [q[0], q[1] * SZ];
-    this.player = new Player(this, ...pt(plan.player));
-    this.player.angle = -Math.PI / 2;
-    plan.enemies.forEach((e, i) => {
-      const [x, z] = world.collide(...pt(e), PERSON_R);
-      this.enemies.push(new Enemy(this, x, z, i));
-    });
-    plan.pickups.forEach(([pos, kind, amount]) => this.addPickup(...pt(pos), kind, amount));
-    // A few more around the map so the fight can go on.
-    [[300, 470, 'shells', 16], [960, 560, 'health', 40], [180, 600, 'bullets', 120], [1100, 980, 'grenades', 4], [460, 990, 'health', 40], [1230, 600, 'shells', 16]]
-      .forEach(([x, y, k, a]) => { const [cx, cz] = world.collide(x, y * SZ, 12); this.addPickup(cx, cz, k, a); });
-    plan.barrels.forEach(b => this.barrels.push(makeBarrel(world, ...pt(b))));
-    [[560, 445], [1240, 455], [720, 640], [100, 560]].forEach(([x, y]) => {
-      const [cx, cz] = world.collide(x, y * SZ, 12);
-      this.barrels.push(makeBarrel(world, cx, cz));
-    });
-    this.total = this.enemies.length;
+// CDude.
+export class Dude extends Character {
+  constructor(game, x, z, rot) {
+    super(game, x, z, rot, 'main', 0, 'machinegun');
+    this.hp = DUDE.hp; this.maxHp = DUDE.hp;
+    this.stock = { bullets: 50, grenades: 5, shells: 25, missiles: 3 };
+    this.has = { machinegun: true, shotgun: false };
+    this.weapon = 'machinegun';
+    this.nextBullet = 0;
+    this.lastShot = 0;
+    this.state = 'Stand';
+    this.rotTS = rot;
+    this.ducking = false;
   }
 
-  addPickup(x, z, kind, amount) {
-    const name = { health: 'health', bullets: 'ammo', grenades: 'grenadeicon', shells: 'shotshells' }[kind] || 'ammo';
-    const m = propMesh(this.data, name, this.pal, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
-    m.scale.setScalar(UNIT * 1.3);
-    m.position.set(x, 4, z);
-    this.scene.add(m);
-    this.pickups.push({ x, z, kind, amount, mesh: m, phase: Math.random() * 6 });
-  }
-
-  say(text) { this.messages.push({ text, t: this.time }); this.hudDirty = true; }
-
-  // Hitscan shot(s) from a person.
-  fire(shooter, pellets, spread, dmg, range) {
-    const muzzle = shooter.rig.muzzle(tmpV);
-    // Make sure the muzzle is up to date even before this frame's render.
-    shooter.rig.group.updateMatrixWorld(true);
-    shooter.rig.muzzle(muzzle);
-    const sx = shooter.x, sz = shooter.z;
-    const isPlayer = shooter === this.player;
-    if (isPlayer) this.stats.shots++;
-    let hitAny = false;
-    for (let i = 0; i < pellets; i++) {
-      const a = shooter.angle + (Math.random() - 0.5) * 2 * spread;
-      const dx = Math.cos(a), dz = Math.sin(a);
-      const w = this.world.raycast(sx, sz, dx, dz, range, CHEST);
-      let best = w.t, victim = null;
-      const targets = isPlayer ? this.enemies : [this.player];
-      for (const t of targets) {
-        if (t.dead) continue;
-        const fx = sx - t.x, fz = sz - t.z;
-        const b = fx * dx + fz * dz, c = fx * fx + fz * fz - PERSON_R * PERSON_R;
-        const disc = b * b - c;
-        if (disc < 0) continue;
-        const tt = -b - Math.sqrt(disc);
-        if (tt > 0 && tt < best) { best = tt; victim = t; }
-      }
-      const ex = sx + dx * best, ez = sz + dz * best;
-      this.fx.tracer(muzzle.x, muzzle.y, muzzle.z, ex, CHEST, ez);
-      if (victim) {
-        victim.damage(dmg, sx, sz, 'bullet');
-        this.fx.blood(ex, CHEST, ez, dx, dz, 8);
-        hitAny = true;
-      } else if (w.hit && w.hit.barrel) {
-        this.damageBarrel(w.hit, dmg);
-        this.fx.sparks(ex, CHEST * 0.5, ez, 5);
-      } else if (best < range) {
-        this.fx.sparks(ex - dx * 2, CHEST, ez - dz * 2, 5);
-        if (Math.random() < 0.15) sfx.ric(0.5);
-      }
-    }
-    if (isPlayer && hitAny) this.stats.hits++;
-    this.fx.flash(muzzle.x, muzzle.y, muzzle.z, isPlayer ? 2.5 : 1.8, 0.05);
-  }
-
-  damageBarrel(b, n) {
-    if (b.dead) return;
-    b.hp -= n;
-    if (b.hp <= 0) {
-      b.dead = true;
-      this.world.group.remove(b.mesh);
-      setTimeout(() => this.explode(b.x, b.z, 110, 120), 60);
-    }
-  }
-
-  throwGrenade(who, at) {
-    const dx = at.x - who.x, dz = at.z - who.z;
-    const d = Math.min(420, Math.max(60, Math.hypot(dx, dz)));
-    const a = Math.atan2(dz, dx);
-    const flight = 0.55 + d / 900;
-    const m = propMesh(this.data, 'grenade', this.pal, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
-    m.scale.setScalar(UNIT);
-    this.scene.add(m);
-    const g = 700;
-    this.grenades.push({
-      x: who.x + Math.cos(a) * 12, y: 50, z: who.z + Math.sin(a) * 12,
-      vx: Math.cos(a) * d / flight, vz: Math.sin(a) * d / flight, vy: (0 - 50 + 0.5 * g * flight * flight) / flight,
-      g, fuse: 1.7, mesh: m, spin: 0,
-    });
-    sfx.throw();
-  }
-
-  explode(x, z, radius, dmg) {
-    this.fx.explosion(x, z);
-    const p = this.player;
-    sfx.boom(Math.max(0.3, 1 - Math.hypot(p.x - x, p.z - z) / 1200), Math.max(-1, Math.min(1, (x - p.x) / 400)));
-    const hurt = (t) => {
-      const d = Math.hypot(t.x - x, t.z - z);
-      if (d < radius && this.world.clear(x, z, t.x, t.z, 20)) {
-        t.damage(dmg * (1 - 0.6 * d / radius), x, z, 'blast');
-        if (!t.dead) { const a = Math.atan2(t.z - z, t.x - x); t.vx = (t.vx || 0) + Math.cos(a) * 120; t.vz = (t.vz || 0) + Math.sin(a) * 120; }
-      }
-    };
-    this.enemies.forEach(hurt);
-    hurt(p);
-    for (const b of this.barrels) {
-      if (!b.dead && Math.hypot(b.x - x, b.z - z) < radius) this.damageBarrel(b, 100);
-    }
-  }
-
-  onEnemyDied(e) {
-    this.stats.kills++;
-    this.hudDirty = true;
-    const left = this.enemies.filter(x => !x.dead).length;
-    if (left === 0) {
-      this.say('Street cleared');
-      setTimeout(() => { if (!this.player.dead) this.over = this.over || 'won'; }, 1800);
-    } else if (left <= 3) this.say(left + (left === 1 ? ' hostile left' : ' hostiles left'));
-  }
-
-  onPlayerDied() {
-    this.hudDirty = true;
-    setTimeout(() => { this.over = this.over || 'dead'; }, 1800);
+  setWeapon(w) {
+    if (this.dead || this.weapon === w) return;
+    if (w === 'shotgun' && !this.has.shotgun) return;
+    if (w === 'grenade' && this.stock.grenades <= 0) return;
+    this.weapon = w;
+    this.rig.setWeapon(w === 'grenade' ? 'grenade' : w);
+    this.game.hudDirty = true;
   }
 
   update(dt, input) {
-    this.time += dt * 1000;
-    this.player.update(dt, input);
-    for (const e of this.enemies) e.update(dt);
-    // Pickups.
-    const p = this.player;
+    const g = this.game, now = g.time;
+    if (this.dead) {
+      if (!this.animDone()) this.animTime += dt;
+      this.place(dt);
+      return;
+    }
+    // Aim: the new-mouse/twin-stick scheme the browser build uses.
+    if (input.aim) this.rot = atanDeg(this.z - input.aim.z, input.aim.x - this.x);
+    const moving = input.move.x || input.move.z;
+    let maxFore = input.run ? DUDE.maxForeFast : DUDE.maxFore;
+    if (this.state === 'Throw' || this.state === 'Execute') maxFore = 0;
+    if (moving && maxFore) {
+      this.rotTS = atanDeg(-input.move.z, input.move.x);
+      this.acc = DUDE.accUser; this.drag = 0;
+      if (!input.aim) this.rot = this.rotTS;
+    } else {
+      this.acc = 0;
+      this.drag = this.vel > 0 ? -DUDE.accDrag : this.vel < 0 ? DUDE.accDrag : 0;
+    }
+    const scale = moving ? Math.min(1, Math.hypot(input.move.x, input.move.z)) : 1;
+    if (!this.updatePosVel(dt, maxFore * scale, -maxFore, this.rotTS) && this.vel) {
+      // CCrawler: slide along walls.
+      const s = this.vel * dt / 1000, a = this.rotTS * D2R;
+      const dx = Math.cos(a) * s, dz = -Math.sin(a) * s;
+      if (g.world.canStand(this.x + dx, this.z, 0)) this.x += dx;
+      else if (g.world.canStand(this.x, this.z + dz, 0)) this.z += dz;
+    }
+
+    // Weapons.
+    if (this.state === 'Throw') {
+      this.animTime += dt;
+      if (!this.thrown && this.rig.event('grenade', this.animTime) >= 2) {
+        this.thrown = true;
+        g.throwGrenade(this, null);
+      }
+      if (this.animDone()) this.state = 'Stand';
+    } else if (this.state === 'Execute') {
+      this.animTime += dt;
+      if (!this.thrown && this.animTime > 250) {
+        this.thrown = true;
+        if (this.victim && this.victim.state === 'Writhing') { g.fireAt(this, this.victim); }
+      }
+      if (this.animTime > 600) this.state = 'Stand';
+    } else if (input.execute) {
+      const v = g.people.find(p => p.state === 'Writhing' && Math.hypot(p.x - this.x, p.z - this.z) < 40);
+      if (v) {
+        this.victim = v; this.thrown = false;
+        this.rot = atanDeg(this.z - v.z, v.x - this.x);
+        this.state = 'Execute';
+        this.setAnim('shoot', false);
+      }
+    } else if (input.fire && this.weapon === 'grenade') {
+      if (this.stock.grenades > 0) {
+        this.stock.grenades--;
+        this.state = 'Throw'; this.thrown = false;
+        this.setAnim('grenade', false);
+        g.hudDirty = true;
+      } else this.setWeapon('machinegun');
+    } else if (input.fire && now >= this.nextBullet) {
+      if (this.weapon === 'machinegun') {
+        // The machine gun never runs dry (CDude::ShootWeapon refills it).
+        this.nextBullet = now + DUDE.msBetweenBullets;
+        g.fireBullets(this);
+        this.lastShot = now;
+      } else if (this.weapon === 'shotgun') {
+        if (this.stock.shells > 0) {
+          this.stock.shells--;
+          this.nextBullet = now + 500;   // MIN_SHOT_DURATION
+          g.fireBullets(this);
+          this.lastShot = now;
+          g.hudDirty = true;
+        } else { sfx.empty(); this.nextBullet = now + 300; }
+      }
+    }
+    if (input.throwNade && this.state === 'Stand' && this.stock.grenades > 0) {
+      this.stock.grenades--;
+      this.state = 'Throw'; this.thrown = false;
+      this.setAnim('grenade', false);
+      g.hudDirty = true;
+    }
+
+    // Animation.
+    if (this.state === 'Stand') {
+      const firing = now - this.lastShot < 300;
+      if (Math.abs(this.vel) > 1) this.setAnim(firing || input.fire ? 'runshoot' : 'run', true, true);
+      else this.setAnim(firing ? 'shoot' : 'stand', true, true);
+      this.animTime += dt * (Math.abs(this.vel) > 1 ? Math.max(0.5, Math.abs(this.vel) / 85) : 1);
+    }
+    this.place(dt);
+  }
+
+  onShot(dmg, angle) {
+    if (this.dead || this.game.god) return;
+    this.hp -= dmg;
+    this.game.hurtFlash = Math.min(1, this.game.hurtFlash + 0.35);
+    this.game.fx.blood(this.x, CHEST, this.z, Math.cos(angle * D2R), -Math.sin(angle * D2R), 6);
+    if (this.game.time > (this.yellT || 0)) { sfx.hurt(); this.yellT = this.game.time + 1500; }
+    this.game.hudDirty = true;
+    if (this.hp <= 0) this.die('die');
+  }
+
+  onExplosion(x, z) {
+    if (this.dead || this.game.god) return;
+    this.hp -= 100;
+    this.game.hurtFlash = 1;
+    this.game.hudDirty = true;
+    if (this.hp <= 0) this.die('blownup');
+  }
+
+  get alive() { return !this.dead; }
+
+  die(anim) {
+    this.hp = 0;
+    this.dead = true;
+    this.setAnim(anim, false);
+    this.game.fx.bloodPool(this.x, this.z, 20);
+    this.game.onDudeDied();
+  }
+}
+
+// --- the realm --------------------------------------------------------------------
+
+export class Game {
+  constructor(scene, data, pal, world, fx, plan) {
+    this.scene = scene; this.data = data; this.pal = pal; this.world = world; this.fx = fx;
+    this.time = 0;
+    this.hudDirty = true;
+    this.hurtFlash = 0;
+    this.messages = [];
+    this.over = null;
+    this.stats = { shots: 0, hits: 0 };
+    const realm = plan.realm;
+    this.logic = Object.fromEntries(Object.entries(data.logic).map(([k, rows]) => [k, new LogicTable(rows)]));
+    this.nav = new NavNet(realm, world);
+    const [dx, dz, drot] = realm.dude;
+    this.dude = new Dude(this, dx, dz, drot || 90);
+    this.people = realm.persons.map(p => new Person(this, p, data.persons[p.type]));
+    this.hostiles = this.people.filter(p => p.hostile).length;
+    this.goal = realm.goal || { mode: 0, value: 80 };
+    this.pickups = realm.powerups.map(p => this.addPickup(p));
+    this.grenades = [];
+    this.barrels = realm.barrels.map(([x, z]) => this.addBarrel(x, z));
+    this.goalMet = false;
+  }
+
+  get player() { return this.dude; }
+
+  nearestDude() { return this.dude.dead ? null : this.dude; }
+
+  volumeAt(x, z) { return Math.max(0.1, 1 - Math.hypot(x - this.dude.x, z - this.dude.z) / 700); }
+  panAt(x) { return Math.max(-1, Math.min(1, (x - this.dude.x) / 400)); }
+
+  say(text, ms = 3000) { this.messages.push({ text, t: this.time, ms }); this.hudDirty = true; }
+
+  addPickup(p) {
+    const kind = ITEM[p.item] || 'bullets';
+    const prop = { health: 'health', bullets: 'ammo', grenades: 'grenadeicon', shells: 'shotshells', missiles: 'missileicon', shotgun: 'shotgun', machinegun: 'machinegun' }[kind];
+    const m = propMesh(this.data, prop, this.pal);
+    m.scale.setScalar(UNIT);
+    m.position.set(p.x, 0, p.z);
+    this.scene.add(m);
+    return { x: p.x, z: p.z, kind, amount: p.amount, mesh: m };
+  }
+
+  addBarrel(x, z) {
+    const m = propMesh(this.data, 'barrel', this.pal);
+    m.scale.setScalar(UNIT);
+    m.position.set(x, 0, z);
+    this.scene.add(m);
+    return { x, z, mesh: m, hp: 20, dead: false };
+  }
+
+  // CCharacter::FireBullets.
+  fireBullets(shooter) {
+    const isDude = shooter === this.dude;
+    const wt = isDude ? (shooter.weapon === 'shotgun' ? 'CShotGunID' : 'CMachineGunID') : shooter.weaponType;
+    const shotgun = wt === 'CShotGunID' || wt === 'CDoubleBarrelID' || wt === 'CAssaultWeaponID';
+    const n = shotgun ? SHOTS_PER_SHELL * (wt === 'CDoubleBarrelID' ? 2 : 1) : 1;
+    const range = shotgun ? SHELL_RANGE : BULLET_RANGE;
+    const m = shooter.muzzle();
+    if (isDude) this.stats.shots++;
+    let hit = false;
+    for (let i = 0; i < n; i++) {
+      const ang = shooter.rot + rnd(FIRE_SWAY_Y) - FIRE_SWAY_Y / 2;
+      const a = ang * D2R, dx = Math.cos(a), dz = -Math.sin(a);
+      // Terrain first, then the nearest thing on the line.
+      const wall = this.world.clearDistance(m.x, m.y, m.z, ang, range, 3);
+      let best = wall, victim = null, barrel = null;
+      const targets = isDude ? this.people : [this.dude];
+      for (const t of targets) {
+        if (t === shooter || t.dead || ['Die', 'Dead', 'BlownUp'].includes(t.state)) continue;
+        const tt = raySphere(m.x, m.z, dx, dz, t.x, t.z, HIT_R);
+        if (tt !== null && tt < best) { best = tt; victim = t; }
+      }
+      for (const b of this.barrels) {
+        if (b.dead) continue;
+        const tt = raySphere(m.x, m.z, dx, dz, b.x, b.z, 10);
+        if (tt !== null && tt < best) { best = tt; victim = null; barrel = b; }
+      }
+      const ex = m.x + dx * best, ez = m.z + dz * best;
+      this.fx.tracer(m.x, m.y, m.z, ex, m.y, ez);
+      if (victim) {
+        const idx = (isDude ? 8 : 0) | (victim === this.dude ? 4 : 0) | (WEAPON_KIND[wt] || 0);
+        victim.onShot(DAMAGE[idx], ang, shooter);
+        hit = true;
+      } else if (barrel) {
+        this.shootBarrel(barrel);
+      } else if (best < range) {
+        this.fx.sparks(ex - dx * 2, m.y, ez - dz * 2, 4);
+      }
+    }
+    if (isDude && hit) this.stats.hits++;
+    this.fx.flash(m.x, m.y, m.z, isDude ? 2.5 : 1.8, 0.05);
+    const s = shotgun ? sfx.shotgun : wt === 'CPistolID' || wt === 'CSmallPistolID' ? sfx.pistol : sfx.gun;
+    s(isDude ? 1 : this.volumeAt(shooter.x, shooter.z) * 0.8, isDude ? 0 : this.panAt(shooter.x));
+  }
+
+  // The dude's execution shot.
+  fireAt(shooter, victim) {
+    const m = shooter.muzzle();
+    this.fx.tracer(m.x, m.y, m.z, victim.x, 6, victim.z);
+    this.fx.flash(m.x, m.y, m.z, 2.5, 0.05);
+    sfx.pistol(1, 0);
+    victim.onShot(10, shooter.rot, shooter);
+    this.fx.bloodPool(victim.x, victim.z, 14);
+  }
+
+  noteHit(p) {
+    this.hudDirty = true;
+    this.checkGoal();
+  }
+
+  killed() { return this.people.filter(p => p.hostile && p.counted).length; }
+
+  checkGoal() {
+    if (this.goalMet) return;
+    const need = Math.ceil(this.hostiles * this.goal.value / 100);
+    if (this.killed() >= need) {
+      this.goalMet = true;
+      this.say('Level goal reached! Press Enter to finish, or keep going.', 6000);
+    }
+  }
+
+  shootBarrel(b) {
+    if (b.dead) return;
+    b.dead = true;
+    this.scene.remove(b.mesh);
+    setTimeout(() => this.explode(b.x, b.z), 50);
+  }
+
+  throwGrenade(who, range) {
+    const a = who.rot * D2R;
+    let hv = GRENADE.horizVel;
+    if (range != null) {
+      // CWeapon::SetRangeToTarget: pick the speed that lands it there.
+      const t = (GRENADE.vertVel + Math.sqrt(GRENADE.vertVel ** 2 + 2 * -GRAVITY * 30)) / -GRAVITY;
+      hv = Math.min(400, range / (t + 0.35));
+    }
+    const m = propMesh(this.data, 'grenade', this.pal);
+    m.scale.setScalar(UNIT);
+    this.scene.add(m);
+    const hand = who.muzzle();
+    this.grenades.push({ x: hand.x, y: Math.max(20, hand.y), z: hand.z, rot: who.rot, hv, vv: GRENADE.vertVel,
+      fuse: this.time + GRENADE.fuse, mesh: m, spin: 0, owner: who });
+    sfx.throw(who === this.dude ? 1 : this.volumeAt(who.x, who.z));
+  }
+
+  // CExplode: everything within the blast sphere is hit.
+  explode(x, z) {
+    this.fx.explosion(x, z);
+    sfx.boom(this.volumeAt(x, z), this.panAt(x));
+    const all = [this.dude, ...this.people];
+    for (const t of all) {
+      if ((t.x - x) ** 2 + (t.z - z) ** 2 < (BLAST_RADIUS + HIT_R) ** 2) t.onExplosion(x, z);
+    }
+    for (const b of this.barrels) {
+      if (!b.dead && (b.x - x) ** 2 + (b.z - z) ** 2 < (BLAST_RADIUS + 10) ** 2) this.shootBarrel(b);
+    }
+    this.checkGoal();
+  }
+
+  onDudeDied() {
+    this.hudDirty = true;
+    setTimeout(() => { this.over = this.over || 'dead'; }, 2500);
+  }
+
+  update(dt, input) {
+    this.time += dt;
+    if (input.finish && this.goalMet && !this.over) this.over = 'won';
+    this.dude.update(dt, input);
+    for (const p of this.people) p.update(dt);
+    // Pickups (CPowerUp): walk over them.
+    const d = this.dude;
     this.pickups = this.pickups.filter(k => {
-      k.phase += dt * 2;
-      k.mesh.rotation.y += dt * 1.5;
-      k.mesh.position.y = 4 + Math.sin(k.phase) * 2;
-      if (!p.dead && Math.hypot(k.x - p.x, k.z - p.z) < 22) {
-        if (k.kind === 'health') {
-          if (p.hp >= p.maxHp) return true;
-          p.hp = Math.min(p.maxHp, p.hp + k.amount);
-          this.say('+' + k.amount + ' health');
-        } else {
-          p.ammo[k.kind] = (p.ammo[k.kind] || 0) + k.amount;
-          this.say('+' + k.amount + ' ' + k.kind);
+      k.mesh.rotation.y += dt / 1000 * 1.5;
+      if (d.dead || Math.hypot(k.x - d.x, k.z - d.z) > 16) return true;
+      if (k.kind === 'health') d.hp = Math.min(d.maxHp, d.hp + k.amount);
+      else if (k.kind === 'shotgun') { d.has.shotgun = true; d.stock.shells += 10; }
+      else d.stock[k.kind] = (d.stock[k.kind] || 0) + k.amount;
+      this.say('Picked up ' + (k.kind === 'health' ? 'health' : k.amount + ' ' + k.kind), 2000);
+      sfx.pickup();
+      this.scene.remove(k.mesh);
+      this.hudDirty = true;
+      return false;
+    });
+    // Grenades (CGrenade::Update, State_Go).
+    const s = dt / 1000;
+    this.grenades = this.grenades.filter(gr => {
+      const a = gr.rot * D2R;
+      const nx = gr.x + Math.cos(a) * gr.hv * s, nz = gr.z - Math.sin(a) * gr.hv * s;
+      const pv = gr.vv;
+      gr.vv += GRAVITY * s;
+      let ny = gr.y + gr.vv * s;
+      const h = this.world.heightAt(nx, nz);
+      if (h > gr.y) {
+        // Hit a wall: bounce back.
+        gr.rot = mod360(gr.rot + 180);
+        gr.hv *= 0.5;
+        sfx.clink(this.volumeAt(gr.x, gr.z) * 0.5);
+      } else {
+        gr.x = nx; gr.z = nz;
+        if (ny < h && gr.y >= h) {
+          ny = h;
+          if (-pv > GRENADE.minBounce) { gr.vv = pv * GRENADE.bounce; sfx.clink(this.volumeAt(gr.x, gr.z) * 0.5); }
+          else gr.vv = 0;
         }
-        sfx.pickup();
-        this.scene.remove(k.mesh);
-        this.hudDirty = true;
+        if (ny <= h) {
+          ny = h;
+          gr.hv = Math.max(0, gr.hv - GRENADE.drag * s);
+        }
+      }
+      gr.y = ny;
+      gr.spin += s * (gr.hv / 20);
+      gr.mesh.position.set(gr.x, gr.y, gr.z);
+      gr.mesh.rotation.set(0, gr.rot * D2R, -gr.spin);
+      if (this.time > gr.fuse) {
+        this.scene.remove(gr.mesh);
+        this.explode(gr.x, gr.z);
         return false;
       }
       return true;
     });
-    // Grenades.
-    this.grenades = this.grenades.filter(g => {
-      g.vy -= g.g * dt;
-      let nx = g.x + g.vx * dt, nz = g.z + g.vz * dt, ny = g.y + g.vy * dt;
-      if (this.world.solidAt(nx, nz, 2) && ny < this.world.floorAt(nx, nz)) {
-        // Bounce off the side of whatever it hit.
-        if (this.world.solidAt(nx, g.z, 2)) g.vx *= -0.45; else g.vz *= -0.45;
-        if (this.world.solidAt(g.x, nz, 2) && !this.world.solidAt(nx, g.z, 2)) g.vz *= -0.45;
-        nx = g.x; nz = g.z;
-        sfx.clink(0.6);
-      }
-      if (ny < 2) {
-        ny = 2;
-        if (Math.abs(g.vy) > 60) sfx.clink(0.5);
-        g.vy = -g.vy * 0.35; g.vx *= 0.6; g.vz *= 0.6;
-      }
-      g.x = nx; g.y = ny; g.z = nz;
-      g.spin += dt * 10;
-      g.mesh.position.set(g.x, g.y, g.z);
-      g.mesh.rotation.set(g.spin, 0, g.spin * 0.7);
-      g.fuse -= dt;
-      if (g.fuse <= 0) {
-        this.scene.remove(g.mesh);
-        this.explode(g.x, g.z, 120, 140);
-        return false;
-      }
-      return true;
-    });
-    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.5);
-    this.messages = this.messages.filter(m => this.time - m.t < 2500);
+    this.hurtFlash = Math.max(0, this.hurtFlash - s * 2.5);
+    this.messages = this.messages.filter(m => this.time - m.t < m.ms);
+    if (this.people.some(p => p.state === 'Dead' && !p.counted0)) {
+      for (const p of this.people) if (p.state === 'Dead' && !p.counted0) { p.counted0 = true; this.hudDirty = true; }
+      this.checkGoal();
+    }
   }
 
   dispose() {
-    this.enemies.forEach(e => e.remove());
-    this.player.remove();
+    this.dude.remove();
+    this.people.forEach(p => p.remove());
     this.pickups.forEach(k => this.scene.remove(k.mesh));
     this.grenades.forEach(g => this.scene.remove(g.mesh));
+    this.barrels.forEach(b => this.scene.remove(b.mesh));
   }
+}
+
+function raySphere(ax, az, dx, dz, cx, cz, r) {
+  const fx = ax - cx, fz = az - cz;
+  const b = fx * dx + fz * dz, c = fx * fx + fz * fz - r * r;
+  const disc = b * b - c;
+  if (disc < 0) return null;
+  const t = -b - Math.sqrt(disc);
+  return t >= 0 ? t : (c < 0 ? 0 : null);
 }

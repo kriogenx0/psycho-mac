@@ -2,16 +2,22 @@
 
 import * as THREE from 'three';
 import { CHEST } from './consts.js';
-import { World } from './world.js';
+import { World, loadImage } from './world.js';
 import { FX } from './fx.js';
-import { Game, WEAPONS, WEAPON_ORDER } from './game.js';
+import { Game } from './game.js';
+import { setPalette } from './rig.js';
+
+const WEAPON_ORDER = ['machinegun', 'shotgun', 'grenade'];
+const WEAPON_LABEL = { machinegun: 'Machine gun', shotgun: 'Shotgun', grenade: 'Grenades' };
+const SUN = new THREE.Vector3(-0.62, 0.72, 0.30).normalize();   // tools/forge/scene.py SUN
+const VIEW_H = 480;   // world units of screen height, as the classic 480-line view
 import { unlockAudio, setMuted, isMuted } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 
 const state = {
-  data: null, pal: null, groundTex: null,
+  data: null, pal: null, assets: null,
   renderer: null, scene: null, camera: null, sun: null,
   world: null, fx: null, game: null,
   running: false, paused: false,
@@ -27,7 +33,13 @@ async function boot() {
   state.data = data;
   state.pal = data.palette.map(([r, g, b]) => new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace));
   const plan = data.maps[0];
-  state.groundTex = await new THREE.TextureLoader().loadAsync('data/' + plan.ground_image);
+  setPalette(state.pal);
+  const [ground, sceneBuf, terrain] = await Promise.all([
+    new THREE.TextureLoader().loadAsync('data/' + plan.hd_ground),
+    fetch('data/' + plan.scene.file).then(r => { if (!r.ok) throw new Error('scene missing'); return r.arrayBuffer(); }),
+    loadImage('data/' + plan.terrain),
+  ]);
+  state.assets = { ground, sceneBuf, terrain };
   $('#level-name').textContent = plan.title;
   $('#level-brief').textContent = plan.briefing;
 
@@ -40,12 +52,12 @@ async function boot() {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x9cc3de);
-  scene.fog = new THREE.Fog(0x9cc3de, 1400, 2600);
   state.scene = scene;
-  state.camera = new THREE.PerspectiveCamera(40, 1, 5, 5000);
+  // The classic view: orthographic, looking north and down at 45 degrees.
+  state.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000);
 
-  scene.add(new THREE.HemisphereLight(0xdfeeff, 0x4e5a38, 1.6));
-  const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
+  scene.add(new THREE.HemisphereLight(0xdfeeff, 0x4e5a38, 1.5));
+  const sun = new THREE.DirectionalLight(0xfff1dc, 2.3);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera;
@@ -70,11 +82,15 @@ async function boot() {
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   state.renderer.setSize(w, h);
-  state.camera.aspect = w / h;
-  // Keep about the same amount of street in view on wide and tall screens.
-  state.camera.fov = w / h < 1 ? 55 : 40;
-  state.camera.updateProjectionMatrix();
-  if (state.fx) state.fx.setScale(h * state.renderer.getPixelRatio() / (2 * Math.tan(state.camera.fov * Math.PI / 360)));
+  // Same street height in view as the classic 480 lines; tall screens see
+  // at least 400 units across.
+  let vh = VIEW_H * state.zoom;
+  if (w / h * vh < 400 * state.zoom) vh = 400 * state.zoom * h / w;
+  const vw = vh * w / h;
+  const c = state.camera;
+  c.left = -vw / 2; c.right = vw / 2; c.top = vh / 2; c.bottom = -vh / 2;
+  c.updateProjectionMatrix();
+  if (state.fx) state.fx.setScale(h * state.renderer.getPixelRatio() / vh);
 }
 
 function buildLevel() {
@@ -83,7 +99,7 @@ function buildLevel() {
   if (state.fx) { state.scene.remove(state.fx.points); state.fx.decals.forEach(d => state.scene.remove(d)); state.fx.lights.forEach(l => state.scene.remove(l)); }
   state.faded = [];
   const plan = state.data.maps[0];
-  state.world = new World(state.scene, state.data, state.pal, plan, state.groundTex);
+  state.world = new World(state.scene, state.data, plan, state.assets);
   state.fx = new FX(state.scene);
   resize();
 }
@@ -92,13 +108,13 @@ function start() {
   unlockAudio();
   const plan = state.data.maps[0];
   buildLevel();
-  state.game = new Game(state.scene, state.data, state.pal, state.world, state.fx);
+  state.game = new Game(state.scene, state.data, state.pal, state.world, state.fx, plan);
   state.game.god = params.get('god') === '1';
   $('#title').hidden = true; $('#over').hidden = true; $('#pause').hidden = true;
   $('#hud').hidden = false;
   state.running = true; state.paused = false;
   state.fire = false; state.nade = false;
-  state.game.say(plan.title + ': clear the street');
+  state.game.say(plan.title + ': kill ' + state.game.goal.value + '% of the hostiles');
   snapCamera();
   updateHud(true);
 }
@@ -114,20 +130,21 @@ function pause(on) {
 // --- input -------------------------------------------------------------------
 
 function bindInput() {
-  const keyMap = { KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1, ShiftLeft: 1, ShiftRight: 1 };
+  const keyMap = { KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1, ShiftLeft: 1, ShiftRight: 1, KeyX: 1, KeyE: 1 };
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' || e.code === 'KeyP') { if (state.running) pause(!state.paused); e.preventDefault(); return; }
     if (!state.running || state.paused) {
       if (e.code === 'Enter' && !$('#title').hidden) start();
       return;
     }
+    if (e.code === 'Enter') state.finish = true;
     if (keyMap[e.code]) { state.keys.add(e.code); e.preventDefault(); }
     const n = { Digit1: 0, Digit2: 1, Digit3: 2 }[e.code];
     if (n !== undefined) state.game.player.setWeapon(WEAPON_ORDER[n]);
     if (e.code === 'KeyQ' || e.code === 'Tab') { cycleWeapon(1); e.preventDefault(); }
     if (e.code === 'KeyG' || e.code === 'Space') { state.nade = true; e.preventDefault(); }
-    if (e.code === 'Equal' || e.code === 'NumpadAdd') state.zoom = Math.max(0.55, state.zoom - 0.1);
-    if (e.code === 'Minus' || e.code === 'NumpadSubtract') state.zoom = Math.min(1.6, state.zoom + 0.1);
+    if (e.code === 'Equal' || e.code === 'NumpadAdd') { state.zoom = Math.max(0.6, state.zoom - 0.1); resize(); }
+    if (e.code === 'Minus' || e.code === 'NumpadSubtract') { state.zoom = Math.min(1.5, state.zoom + 0.1); resize(); }
   });
   window.addEventListener('keyup', (e) => state.keys.delete(e.code));
   window.addEventListener('blur', () => { state.keys.clear(); state.fire = false; if (state.running && !state.game.over) pause(true); });
@@ -145,7 +162,7 @@ function bindInput() {
     if (e.ctrlKey) return;
     if (Math.abs(e.deltaY) > 0) {
       if (e.shiftKey) cycleWeapon(e.deltaY > 0 ? 1 : -1);
-      else state.zoom = Math.max(0.55, Math.min(1.6, state.zoom + Math.sign(e.deltaY) * 0.08));
+      else { state.zoom = Math.max(0.6, Math.min(1.5, state.zoom + Math.sign(e.deltaY) * 0.08)); resize(); }
     }
     e.preventDefault();
   }, { passive: false });
@@ -172,7 +189,8 @@ function cycleWeapon(dir) {
   let i = WEAPON_ORDER.indexOf(p.weapon);
   for (let k = 0; k < WEAPON_ORDER.length; k++) {
     i = (i + dir + WEAPON_ORDER.length) % WEAPON_ORDER.length;
-    if (p.ammo[WEAPONS[WEAPON_ORDER[i]].ammo] > 0) break;
+    const w = WEAPON_ORDER[i];
+    if (w === 'machinegun' || (w === 'shotgun' && p.has.shotgun) || (w === 'grenade' && p.stock.grenades > 0)) break;
   }
   p.setWeapon(WEAPON_ORDER[i]);
 }
@@ -248,15 +266,16 @@ function readInput() {
     ray.setFromCamera(v2, state.camera);
     if (ray.ray.intersectPlane(aimPlane, v3)) aim = { x: v3.x, z: v3.z };
   }
-  const nade = state.nade;
-  state.nade = false;
-  return { move: { x, z }, aim, fire, throwNade: nade, walk: k.has('ShiftLeft') || k.has('ShiftRight') };
+  const nade = state.nade, finish = state.finish;
+  state.nade = false; state.finish = false;
+  return { move: { x, z }, aim, fire, throwNade: nade, finish, execute: k.has('KeyX') || k.has('KeyE'),
+    run: k.has('ShiftLeft') || k.has('ShiftRight') };
 }
 
 // --- camera --------------------------------------------------------------------
 
 const camTarget = new THREE.Vector3();
-function camOffset() { return new THREE.Vector3(0, 520 * state.zoom, 400 * state.zoom); }
+function camOffset() { return new THREE.Vector3(0, 1500, 1500); }   // 45 degrees, from the south
 
 function snapCamera() {
   const p = state.game.player;
@@ -270,11 +289,11 @@ function updateCamera(dt, input) {
   // Lead a little towards where the player aims.
   let lx = 0, lz = 0;
   if (input.aim) {
-    lx = (input.aim.x - p.x) * 0.25; lz = (input.aim.z - p.z) * 0.25;
+    lx = (input.aim.x - p.x) * 0.2; lz = (input.aim.z - p.z) * 0.2;
     const l = Math.hypot(lx, lz);
-    if (l > 120) { lx *= 120 / l; lz *= 120 / l; }
+    if (l > 80) { lx *= 80 / l; lz *= 80 / l; }
   }
-  const k = 1 - Math.exp(-dt * 6);
+  const k = 1 - Math.exp(-dt * 8);
   camTarget.x += (p.x + lx - camTarget.x) * k;
   camTarget.z += (p.z + lz - camTarget.z) * k;
   const s = state.fx.shake;
@@ -282,7 +301,7 @@ function updateCamera(dt, input) {
   if (s > 0) state.camera.position.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s));
   state.camera.lookAt(camTarget);
   // Sun follows the action so the shadow map covers it.
-  state.sun.position.set(camTarget.x - 380, 900, camTarget.z - 520);
+  state.sun.position.copy(camTarget).addScaledVector(SUN, 1200);
   state.sun.target.position.copy(camTarget);
   fadeOccluders(p);
 }
@@ -292,14 +311,16 @@ const occRay = new THREE.Raycaster();
 function fadeOccluders(p) {
   for (const m of state.faded) setFade(m, false);
   state.faded = [];
-  const head = new THREE.Vector3(p.x, 40, p.z);
-  const dir = head.clone().sub(state.camera.position);
-  const len = dir.length();
-  occRay.set(state.camera.position, dir.normalize());
-  occRay.far = len - 15;
-  const hits = occRay.intersectObjects(state.world.group.children, false);
+  const dir = new THREE.Vector3(0, -1, -1).normalize();
+  const hits = [];
+  for (const y of [10, 40, 70]) {
+    const head = new THREE.Vector3(p.x, y, p.z);
+    occRay.set(head.clone().addScaledVector(dir, -2000), dir);
+    occRay.far = 2000 - 12;
+    hits.push(...occRay.intersectObjects(state.world.objects, false));
+  }
   for (const h of hits) {
-    if (h.object.geometry.type === 'PlaneGeometry') continue;
+    if (h.object.userData.group === 'border') continue;
     if (!state.faded.includes(h.object)) { state.faded.push(h.object); setFade(h.object, true); }
   }
 }
@@ -320,15 +341,15 @@ function updateHud(force) {
   g.hudDirty = false;
   const p = g.player;
   $('#hp-fill').style.width = Math.max(0, p.hp / p.maxHp * 100) + '%';
-  $('#hp-fill').classList.toggle('low', p.hp < 30);
-  $('#hp-num').textContent = Math.ceil(p.hp);
-  const left = g.enemies.filter(e => !e.dead).length;
-  $('#hostiles').textContent = left;
-  $('#kills').textContent = g.stats.kills;
-  $('#weapons').innerHTML = WEAPON_ORDER.map((w, i) => {
-    const W = WEAPONS[w], n = p.ammo[W.ammo];
-    return `<div class="w${p.weapon === w ? ' on' : ''}${n <= 0 ? ' empty' : ''}"><b>${i + 1}</b> ${W.label}<span>${n}</span></div>`;
-  }).join('');
+  $('#hp-fill').classList.toggle('low', p.hp < p.maxHp * 0.25);
+  $('#hp-num').textContent = Math.max(0, Math.ceil(p.hp / p.maxHp * 100)) + '%';
+  const killed = g.killed(), need = Math.ceil(g.hostiles * g.goal.value / 100);
+  $('#hostiles').textContent = g.hostiles - killed;
+  $('#kills').textContent = killed + '/' + need;
+  const ammo = { machinegun: '∞', shotgun: p.stock.shells, grenade: p.stock.grenades };
+  const have = { machinegun: true, shotgun: p.has.shotgun, grenade: p.stock.grenades > 0 };
+  $('#weapons').innerHTML = WEAPON_ORDER.map((w, i) =>
+    `<div class="w${p.weapon === w ? ' on' : ''}${have[w] ? '' : ' empty'}"><b>${i + 1}</b> ${WEAPON_LABEL[w]}<span>${ammo[w]}</span></div>`).join('');
   $('#msgs').innerHTML = g.messages.slice(-3).map(m => `<div>${m.text}</div>`).join('');
 }
 
@@ -337,12 +358,12 @@ function showOver(kind) {
   state.running = false;
   $('#hud').hidden = true;
   $('#over').hidden = false;
-  $('#over-title').textContent = kind === 'won' ? 'Street cleared' : 'You died';
+  $('#over-title').textContent = kind === 'won' ? 'Level complete' : 'You died';
   $('#over').className = 'screen ' + kind;
   const secs = Math.round(g.time / 1000);
   const acc = g.stats.shots ? Math.round(100 * g.stats.hits / g.stats.shots) : 0;
   $('#over-stats').innerHTML =
-    `<div><b>${g.stats.kills}/${g.total}</b> hostiles</div><div><b>${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}</b> time</div><div><b>${acc}%</b> accuracy</div>`;
+    `<div><b>${g.killed()}/${g.hostiles}</b> hostiles</div><div><b>${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}</b> time</div><div><b>${acc}%</b> accuracy</div>`;
   $('#again').textContent = kind === 'won' ? 'Play again' : 'Try again';
   $('#again').focus();
 }
@@ -359,7 +380,7 @@ function loop(now) {
   const g = state.game;
   if (g && state.running && !state.paused) {
     const input = readInput();
-    g.update(dt, input);
+    g.update(dt * 1000, input);
     state.fx.update(dt);
     updateCamera(dt, input);
     updateHud(false);
@@ -372,9 +393,10 @@ function loop(now) {
     // Title screen: a slow fly-around of the street.
     const w = state.world, a = now / 1000 * 0.08;
     camTarget.set(w.W / 2, 0, w.D / 2);
-    state.camera.position.set(w.W / 2 + Math.cos(a) * 760, 520, w.D / 2 + Math.sin(a) * 760);
+    camTarget.set(w.W / 2 + Math.cos(a) * 300, 0, w.D / 2 + Math.sin(a) * 260);
+    state.camera.position.copy(camTarget).add(camOffset());
     state.camera.lookAt(camTarget);
-    state.sun.position.set(camTarget.x - 380, 900, camTarget.z - 520);
+    state.sun.position.copy(camTarget).addScaledVector(SUN, 1200);
     state.sun.target.position.copy(camTarget);
   } else return;
   state.renderer.render(state.scene, state.camera);
