@@ -556,6 +556,9 @@ def build_props(sc, plan, c_attr):
     """Small street furniture from plan["props"]."""
     for p in plan.get("props", []):
         kind = p["kind"]
+        if "pos" not in p:
+            build_clutter(sc, p, c_attr)
+            continue
         x, y = p["pos"]
         X, Z = RX(x), RZ(y)
         if kind == "bush":
@@ -599,6 +602,103 @@ def build_props(sc, plan, c_attr):
             sc.box(X - 9, X + 9, 0, 7, Z - 6, Z + 6, "block", (0.62, 0.60, 0.56), "tsew")
             build_bush(sc, X, Z, 7, (0.28, 0.44, 0.2), int(x + y * 3), "prop")
             c_attr(x - 7, y - 4, x + 7, y + 4, 12)
+        else:
+            build_clutter(sc, p, c_attr)
+
+
+CLUTTER_COLOURS = {
+    "green": (0.16, 0.30, 0.20), "blue": (0.14, 0.22, 0.40), "rust": (0.45, 0.22, 0.12),
+    "gray": (0.42, 0.43, 0.44), "yellow": (0.80, 0.62, 0.12), "red": (0.62, 0.12, 0.08),
+}
+
+
+def build_clutter(sc, p, c_attr):
+    """The mess a level fights through: crates, dumpsters, tyres, walls,
+    junk, barriers, cones, pallets.  Positions are ground pixels; a "rect"
+    kind covers (x0, y0, x1, y1)."""
+    kind = p["kind"]
+    q = p.get("pos", p.get("rect", (0, 0)))
+    rnd = random.Random(int(q[0] * 31 + q[1] * 17) + len(kind))
+    if kind == "wall":
+        x0, y0, x1, y1 = p["rect"]
+        h = p.get("height", 22)
+        mat = p.get("mat", "block")
+        col = {"brick": (0.55, 0.26, 0.18), "block": (0.62, 0.60, 0.56)}.get(mat, (0.6, 0.6, 0.6))
+        sc.begin("wall", y1)
+        sc.box(RX(x0), RX(x1), 0, RY(h), RZ(y0), RZ(y1), mat, col, "tsewn")
+        sc.box(RX(x0) - 0.6, RX(x1) + 0.6, RY(h), RY(h) + 1.6, RZ(y0) - 0.6, RZ(y1) + 0.6,
+               "concrete", (0.66, 0.65, 0.62), "tsewn")
+        c_attr(x0, y0, x1, y1, h)
+        return
+    if kind == "barrier":
+        x0, y0, x1, y1 = p["rect"]
+        sc.begin("prop", y1)
+        col = (0.70, 0.69, 0.66)
+        if x1 - x0 >= y1 - y0:
+            zc = (RZ(y0) + RZ(y1)) / 2
+            sc.box(RX(x0), RX(x1), 0, 4, zc - 4.5, zc + 4.5, "concrete", col, "tsewn")
+            sc.box(RX(x0), RX(x1), 4, 14, zc - 2, zc + 2, "concrete", col, "tsewn")
+        else:
+            xc = (x0 + x1) / 2
+            sc.box(xc - 4.5, xc + 4.5, 0, 4, RZ(y0), RZ(y1), "concrete", col, "tsewn")
+            sc.box(xc - 2, xc + 2, 4, 14, RZ(y0), RZ(y1), "concrete", col, "tsewn")
+        c_attr(x0, y0, x1, y1, 10)
+        return
+    x, y = p["pos"]
+    X, Z = RX(x), RZ(y)
+    if kind == "crate":
+        s = p.get("size", 14)
+        sc.begin("prop", y + s / 2)
+        wood = (0.58, 0.44, 0.26)
+        for k in range(p.get("stack", 1)):
+            o = rnd.uniform(-1.5, 1.5) if k else 0
+            sz = s * (0.85 if k else 1.0)
+            y0 = k * s * 1.0
+            sc.box(X - sz / 2 + o, X + sz / 2 + o, y0, y0 + sz, Z - sz * 0.7, Z + sz * 0.7, "wood", wood, "tsewn")
+            sc.box(X - sz / 2 + o - 0.4, X + sz / 2 + o + 0.4, y0 + sz * 0.45, y0 + sz * 0.55, Z - sz * 0.7 - 0.4,
+                   Z + sz * 0.7 + 0.4, "wood", tuple(c * 0.8 for c in wood), "sewn")
+        c_attr(x - s / 2, y - s / 2, x + s / 2, y + s / 2, int(s * 0.7 * p.get("stack", 1)))
+    elif kind == "dumpster":
+        w, d = p.get("size", (40, 18))
+        col = CLUTTER_COLOURS.get(p.get("col", "green"), (0.16, 0.30, 0.20))
+        sc.begin("prop", y)
+        X0, X1, Z0, Z1 = X - w / 2, X + w / 2, RZ(y - d), Z
+        sc.box(X0, X1, 2, 26, Z0, Z1, "metal", col, "tsewn")
+        sc.box(X0 - 1, X1 + 1, 26, 28, Z0 - 1, Z1 + 1, "metal", tuple(c * 0.7 for c in col), "tsewn")
+        for xx in (X0 + 3, X1 - 6):
+            sc.cylinder((xx, 2, Z1 - 3), (0, 0, 1), 2, 2, "rubber", (0.08, 0.08, 0.09), 8)
+        c_attr(x - w / 2, y - d, x + w / 2, y, 20)
+    elif kind == "tires":
+        sc.begin("prop", y)
+        n = p.get("n", 3)
+        for k in range(n):
+            ox, oz = rnd.uniform(-5, 5), rnd.uniform(-4, 4)
+            sc.cylinder((X + ox, k * 3.6, Z + oz), (0, 1, 0), 6.5, 3.6, "rubber", (0.07, 0.07, 0.08), 12,
+                        cap_mat=("rubber", (0.03, 0.03, 0.03)))
+        c_attr(x - 8, y - 6, x + 8, y + 5, 3 * n)
+    elif kind == "junk":
+        sc.begin("prop", y + 8)
+        cols = list(CLUTTER_COLOURS.values()) + [(0.58, 0.44, 0.26)]
+        r = p.get("r", 16)
+        for k in range(p.get("n", 7)):
+            a = rnd.uniform(0, math.tau)
+            d = rnd.uniform(0, r * 0.7)
+            bx, bz = X + math.cos(a) * d, Z + math.sin(a) * d * 0.8
+            bw, bh, bd = rnd.uniform(4, 12), rnd.uniform(3, 12), rnd.uniform(4, 10)
+            mat = rnd.choice(["wood", "metal", "paint"])
+            sc.box(bx - bw / 2, bx + bw / 2, 0, bh, bz - bd / 2, bz + bd / 2, mat, rnd.choice(cols), "tsewn")
+        c_attr(x - r * 0.8, y - r * 0.6, x + r * 0.8, y + r * 0.5, 8)
+    elif kind == "cone":
+        sc.begin("prop", y)
+        sc.box(X - 3.5, X + 3.5, 0, 1, Z - 3.5, Z + 3.5, "paint", (0.85, 0.35, 0.05), "tsew")
+        sc.cylinder((X, 1, Z), (0, 1, 0), 2.8, 11, "paint", (0.92, 0.42, 0.06), 10, (False, False), r1=0.6)
+    elif kind == "pallet":
+        sc.begin("prop", y)
+        wood = (0.62, 0.50, 0.32)
+        for k in range(5):
+            sc.box(X - 12, X + 12, 2, 3.2, Z - 9 + k * 4.2, Z - 6.5 + k * 4.2, "wood", wood, "tsewn")
+        for zz in (Z - 9, Z - 1, Z + 7):
+            sc.box(X - 12, X + 12, 0, 2, zz, zz + 2, "wood", tuple(c * 0.8 for c in wood), "sewn")
 
 
 # ---------------------------------------------------------------------------

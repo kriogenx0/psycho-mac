@@ -109,15 +109,30 @@ def clear_path(terrain, a, b):
 
 
 def bouy_network(terrain):
+    # The densest grid that fits the engine's bouy limit, so cluttered maps
+    # still get bouys in their yards and alleys.
+    for s in range(40, BOUY_SPACING + 1, 4):
+        bouys, links = _bouy_grid(terrain, s)
+        if len(bouys) <= MAX_BOUYS:
+            return bouys, links
+    return _bouy_grid(terrain, BOUY_SPACING)
+
+
+def _bouy_grid(terrain, s):
     H, W = terrain.shape
-    s = BOUY_SPACING
     grid = {}
     for gy in range(int(H / s)):
         for gx in range(int(W / s)):
             x, y = s // 2 + gx * s, s // 2 + gy * s
             if walkable(terrain, x, y, 10):
                 grid[(gx, gy)] = (x, y)
-    keys = sorted(grid)[:MAX_BOUYS]
+            else:
+                # Nudge into a gap nearby (between fences, beside a car).
+                for dx, dy in ((s // 4, 0), (-s // 4, 0), (0, s // 4), (0, -s // 4)):
+                    if walkable(terrain, x + dx, y + dy, 8):
+                        grid[(gx, gy)] = (x + dx, y + dy)
+                        break
+    keys = sorted(grid)
     pts = {k: grid[k] for k in keys}
     links = []
     for (gx, gy) in keys:
