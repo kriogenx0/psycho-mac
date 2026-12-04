@@ -1720,7 +1720,10 @@ bool CRealm::IsEndOfLevelGoalMet(bool bEndLevelKey)
 		case Standard:
 			if (m_sHostileBirths != 0)
 				{
-				if (((m_sHostileKills * 100) / m_sHostileBirths < m_dKillsPercentGoal) || !bEndLevelKey)
+				// Psycho: the level also ends by itself once every hostile is dead.
+				if (m_sHostileKills >= m_sHostileBirths)
+					bEnd = true;
+				else if (((m_sHostileKills * 100) / m_sHostileBirths < m_dKillsPercentGoal) || !bEndLevelKey)
 					bEnd = false;
 				}
 				else

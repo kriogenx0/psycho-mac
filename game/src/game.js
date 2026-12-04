@@ -991,6 +991,13 @@ export class Game {
   killed() { return this.people.filter(p => p.hostile && p.counted).length; }
 
   checkGoal() {
+    // Every hostile dead: the level ends by itself (Alex, 2026-12-04).
+    if (!this.allDown && this.hostiles > 0 && this.people.every(p => !p.hostile || p.counted)) {
+      this.allDown = this.goalMet = true;
+      this.say('All hostiles down. Level complete!', 4000);
+      setTimeout(() => { if (!this.dude.dead) this.over = this.over || 'won'; }, 1800);
+      return;
+    }
     if (this.goalMet) return;
     const need = Math.ceil(this.hostiles * this.goal.value / 100);
     if (this.killed() >= need) {
