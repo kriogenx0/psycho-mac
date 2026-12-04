@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { CHEST } from './consts.js';
+import { setupRenderer, setupSky, setupSun, aimSun, Post } from './look.js';
 import { World, loadImage } from './world.js';
 import { FX } from './fx.js';
 import { Game } from './game.js';
@@ -34,37 +35,34 @@ async function boot() {
   state.pal = data.palette.map(([r, g, b]) => new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace));
   const plan = data.maps[0];
   setPalette(state.pal);
-  const [ground, sceneBuf, terrain] = await Promise.all([
-    new THREE.TextureLoader().loadAsync('data/' + plan.hd_ground),
+  const tl = new THREE.TextureLoader();
+  const opt = (p) => p ? tl.loadAsync('data/' + p).catch(() => null) : Promise.resolve(null);
+  const [ground, sceneBuf, terrain, groundN, groundR, ...signs] = await Promise.all([
+    tl.loadAsync('data/' + plan.hd_ground),
     fetch('data/' + plan.scene.file).then(r => { if (!r.ok) throw new Error('scene missing'); return r.arrayBuffer(); }),
     loadImage('data/' + plan.terrain),
+    opt(plan.ground_normal), opt(plan.ground_rough),
+    ...(plan.scene.signs || []).map(opt),
   ]);
-  state.assets = { ground, sceneBuf, terrain };
+  state.assets = { ground, sceneBuf, terrain, groundN, groundR, signs };
   $('#level-name').textContent = plan.title;
   $('#level-brief').textContent = plan.briefing;
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  setupRenderer(renderer);
   $('#view').appendChild(renderer.domElement);
   state.renderer = renderer;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9cc3de);
   state.scene = scene;
   // The classic view: orthographic, looking north and down at 45 degrees.
   state.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 6000);
+  state.post = new Post(renderer, scene, state.camera);
+  if (params.get('post') === '0') state.post.enabled = false;
 
-  scene.add(new THREE.HemisphereLight(0xdfeeff, 0x4e5a38, 1.5));
-  const sun = new THREE.DirectionalLight(0xfff1dc, 2.3);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  const sc = sun.shadow.camera;
-  sc.left = -650; sc.right = 650; sc.top = 650; sc.bottom = -650; sc.near = 10; sc.far = 2400;
-  sun.shadow.bias = -0.0008;
-  sun.shadow.normalBias = 0.6;
-  scene.add(sun); scene.add(sun.target);
+  setupSky(renderer, scene);
+  const sun = setupSun(scene);
   state.sun = sun;
 
   bindInput();
@@ -82,6 +80,7 @@ async function boot() {
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   state.renderer.setSize(w, h);
+  if (state.post) state.post.setSize(w, h, state.renderer.getPixelRatio());
   // Same street height in view as the classic 480 lines; tall screens see
   // at least 400 units across.
   let vh = VIEW_H * state.zoom;
@@ -301,8 +300,7 @@ function updateCamera(dt, input) {
   if (s > 0) state.camera.position.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s));
   state.camera.lookAt(camTarget);
   // Sun follows the action so the shadow map covers it.
-  state.sun.position.copy(camTarget).addScaledVector(SUN, 1200);
-  state.sun.target.position.copy(camTarget);
+  aimSun(state.sun, camTarget);
   fadeOccluders(p);
 }
 
@@ -396,10 +394,9 @@ function loop(now) {
     camTarget.set(w.W / 2 + Math.cos(a) * 300, 0, w.D / 2 + Math.sin(a) * 260);
     state.camera.position.copy(camTarget).add(camOffset());
     state.camera.lookAt(camTarget);
-    state.sun.position.copy(camTarget).addScaledVector(SUN, 1200);
-    state.sun.target.position.copy(camTarget);
+    aimSun(state.sun, camTarget);
   } else return;
-  state.renderer.render(state.scene, state.camera);
+  state.post.render(state.renderer, state.scene, state.camera);
   fpsN++; fpsT += dt;
   if (fpsT > 1) { state.fps = Math.round(fpsN / fpsT); fpsN = 0; fpsT = 0; }
 }

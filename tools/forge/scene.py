@@ -120,7 +120,7 @@ class Scene:
         self.v = []          # (3, 3) per triangle: X, Y, Z
         self.mat = []        # material name per triangle
         self.col = []        # base RGB per triangle
-        self.kind = []       # normal mode: 0 flat, 1 ellipsoid, 2 vertical cylinder, 3 axis cylinder, 4 tube
+        self.kind = []       # normal mode: 0 flat, 1 ellipsoid, 2 vertical cylinder, 3 axis cylinder, 4 tube, 5 welded smooth
         self.par = []        # 8 floats of normal / texture parameters
         self.oid = []        # object index per triangle
         self.objects = []    # dicts: group, front (bg y of its south face)
@@ -357,8 +357,12 @@ def build_house(sc, b):
 
 def build_window(sc, x0, x1, y0, y1, Z1, trim, shutters=True, shutter_col=(0.2, 0.2, 0.2)):
     t = 1.6
-    sc.box(x0 - t, x1 + t, y0 - t, y1 + t, Z1, Z1 + 0.5, "paint", trim, "s")
-    sc.box(x0, x1, y0, y1, Z1 + 0.2, Z1 + 0.3, "glass", (0.2, 0.25, 0.3), "s", None, [y0, y1])
+    # Frame (four strips standing proud of the wall), the pane set back in it.
+    sc.box(x0 - t, x1 + t, y1, y1 + t, Z1, Z1 + 0.7, "paint", trim, "tsew")
+    sc.box(x0 - t, x1 + t, y0 - t, y0, Z1, Z1 + 0.7, "paint", trim, "sew")
+    sc.box(x0 - t, x0, y0, y1, Z1, Z1 + 0.7, "paint", trim, "sew")
+    sc.box(x1, x1 + t, y0, y1, Z1, Z1 + 0.7, "paint", trim, "sew")
+    sc.box(x0, x1, y0, y1, Z1 + 0.1, Z1 + 0.2, "glass", (0.10, 0.12, 0.15), "s", None, [y0, y1])
     sc.box(x0 - t, x1 + t, y0 + (y1 - y0) / 2 - 0.6, y0 + (y1 - y0) / 2 + 0.6, Z1 + 0.3, Z1 + 0.9, "paint", trim, "s")
     sc.box((x0 + x1) / 2 - 0.6, (x0 + x1) / 2 + 0.6, y0, y1, Z1 + 0.3, Z1 + 0.9, "paint", trim, "s")
     sc.box(x0 - t - 1, x1 + t + 1, y0 - t - 1.5, y0 - t, Z1, Z1 + 2.2, "paint", trim, "ts")
@@ -481,45 +485,94 @@ def build_fence(sc, f):
         sc.box(RX(x0), RX(x1), 0, fh, RZ(y0), RZ(y1), mat, col, "tsew")
 
 
+def _sstep(a, b, x):
+    t = min(1.0, max(0.0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+
+
 def build_car(sc, car, seed):
+    """A smooth lofted car body: superellipse sections along its length,
+    a glass greenhouse, wheels, bumpers and lights.  Triangles use normal
+    kind 5 (welded smooth normals)."""
     x, y = car["pos"]
     w, d = car.get("size", (70, 34))
     col = CAR_COLOURS.get(car.get("ramp", "blue"), (0.3, 0.3, 0.35))
+    rnd = random.Random(seed)
     sc.begin("car", y)
     X0, X1 = RX(x) + 1, RX(x + w) - 1
     Zm = (RZ(y - d) + RZ(y)) / 2
-    half = min(16.0, (RZ(y) - RZ(y - d)) / 2 - 2)
+    half = min(16.5, (RZ(y) - RZ(y - d)) / 2 - 1.5)
     L = X1 - X0
     face = car.get("face", 1)          # 1: front to the east
+
     def fx(t):
         return X0 + t * L if face > 0 else X1 - t * L
-    # Lower body: rounded along its length, a bumper strip below.
-    lo, hi = min(fx(0.0), fx(1.0)), max(fx(0.0), fx(1.0))
-    sc.tube(0, lo + 1.0, hi - 1.0, Zm, 10.0, half, 4.6, "carpaint", col, 10, 4.0)
-    sc.box(lo + 0.5, hi - 0.5, 3.0, 6.0, Zm - half + 0.4, Zm + half - 0.4, "rubber", (0.12, 0.12, 0.13), "tsewn")
-    sc.box(lo, hi, 5.0, 8.0, Zm - half + 0.6, Zm + half - 0.6, "metal", (0.55, 0.56, 0.58), "ew")
-    # Cabin: a tapered block with glass sides.
-    ca, cb = sorted((fx(0.28), fx(0.74)))
-    ia, ib = sorted((fx(0.34), fx(0.66)))
-    hz = half - 1.2
-    hz2 = half - 3.5
-    y0, y1 = 13.6, 23.5
-    base = [(ca, y0, Zm + hz), (cb, y0, Zm + hz), (cb, y0, Zm - hz), (ca, y0, Zm - hz)]
-    top = [(ia, y1, Zm + hz2), (ib, y1, Zm + hz2), (ib, y1, Zm - hz2), (ia, y1, Zm - hz2)]
-    sc.quad(top[0], top[1], top[2], top[3], "carpaint", col)
-    for i in range(4):
-        j = (i + 1) % 4
-        sc.quad(base[i], base[j], top[j], top[i], "glass", (0.1, 0.13, 0.17), 0, [y0, y1])
-    # Wheels on the visible (south) side, and the hidden side for shadows.
-    for t in (0.18, 0.80):
-        for zs in (Zm + half - 2.5, Zm - half + 0.5):
-            sc.cylinder((fx(t), 6.5, zs), (0, 0, 1), 6.2, 2.4, "rubber", (0.08, 0.08, 0.09), 12,
-                        (False, True), cap_mat=("metal", (0.55, 0.56, 0.58)))
+    yb = 4.2                            # body underside
+    roof = 23.0 + rnd.uniform(-0.6, 0.6)
+
+    def belt(t):                        # waist line: hood dips at the nose
+        return 13.2 - 2.6 * _sstep(0.80, 1.0, t) ** 1.5 - 1.6 * _sstep(0.12, 0.0, t) + 0.3 * t
+
+    def top(t):                         # roof line with screens
+        up = _sstep(0.12, 0.36, t) * _sstep(0.80, 0.60, t)
+        return belt(t) + (roof - belt(t)) * up
+
+    def endk(t):                        # rounding of the ends (plan view)
+        u = abs(2 * t - 1)
+        return max(0.0, 1 - u ** 7) ** 0.28
+
+    NS, NA = 64, 48
+    ts = [0.5 - 0.5 * math.cos(math.pi * i / NS) for i in range(NS + 1)]
+    grid = []
+    for t in ts:
+        e = endk(t)
+        bt, tp = belt(t), top(t)
+        H = (tp - yb) * (0.55 + 0.45 * e)
+        W = half * (0.35 + 0.65 * e)
+        row = []
+        for k in range(NA + 1):
+            th = math.pi * k / NA
+            c, sn = math.cos(th), math.sin(th)
+            zz = math.copysign(abs(c) ** (2 / 6.0), c)
+            yy = abs(sn) ** (2 / 3.2)
+            Y = yb + H * yy
+            taper = 1 - 0.26 * _sstep(bt, tp + 0.01, Y)
+            row.append((fx(t), Y, Zm + W * zz * taper, t, Y, bt, tp))
+        grid.append(row)
+    paint = col
+    for i in range(NS):
+        for k in range(NA):
+            q = (grid[i][k], grid[i + 1][k], grid[i + 1][k + 1], grid[i][k + 1])
+            tc = sum(p[3] for p in q) / 4
+            Yc = sum(p[4] for p in q) / 4
+            bt, tp = q[0][5], q[0][6]
+            glassy = tp - bt > 3 and bt + 0.7 < Yc < tp - 1.0 and 0.14 < tc < 0.79
+            # Thin pillars between the side windows.
+            mid_pillar = abs(tc - 0.49) < 0.012 and abs(grid[i][k][2] - Zm) > half * 0.4
+            m, cc = ("glass", (0.06, 0.08, 0.10)) if glassy and not mid_pillar else ("carpaint", paint)
+            P = [(p[0], p[1], p[2]) for p in q]
+            sc.tri(P[0], P[1], P[2], m, cc, 5)
+            sc.tri(P[0], P[2], P[3], m, cc, 5)
+    # Underside (in shadow, closes the shape for shadow casting).
+    sc.box(min(fx(0.04), fx(0.96)), max(fx(0.04), fx(0.96)), 2.2, yb + 0.4, Zm - half * 0.9, Zm + half * 0.9,
+           "rubber", (0.06, 0.06, 0.06), "sewn")
+    # Bumpers: dark rubber strips round the ends.
+    for t0 in (0.0, 1.0):
+        bx = fx(t0)
+        s = 1 if (t0 > 0.5) == (face > 0) else -1
+        sc.box(min(bx - s * 3.0, bx + s * 0.3), max(bx - s * 3.0, bx + s * 0.3), 4.6, 7.4,
+               Zm - half * 0.66, Zm + half * 0.66, "rubber", (0.09, 0.09, 0.10), "tsewn")
+    # Wheels with tyres and metal hubs.
+    for t in (0.19, 0.80):
+        for zs in (Zm + half - 3.2, Zm - half + 0.8):
+            sc.cylinder((fx(t), 6.4, zs), (0, 0, 1), 6.3, 2.6, "rubber", (0.05, 0.05, 0.055), 20,
+                        (False, True), cap_mat=("rubber", (0.06, 0.06, 0.065)))
+            sc.cylinder((fx(t), 6.4, zs + 2.6), (0, 0, 1), 3.6, 0.35, "metal", (0.60, 0.61, 0.63), 16,
+                        (False, True))
     # Lights.
-    fl, rl = fx(0.995), fx(0.005)
-    for zz in (Zm + half - 5, Zm - half + 2):
-        sc.box(min(fl, fl + face * 1.2), max(fl, fl + face * 1.2), 10, 13, zz, zz + 3, "lamp", (1.0, 0.95, 0.8), "sewt")
-        sc.box(min(rl, rl - face * 1.2), max(rl, rl - face * 1.2), 10, 13, zz, zz + 3, "lamp", (0.75, 0.08, 0.06), "sewt")
+    for zz in (Zm + half * 0.62, Zm - half * 0.62):
+        sc.ellipsoid((fx(0.985), belt(0.985) - 2.4, zz), (1.0, 1.0, 2.2), "lamp", (1.0, 0.96, 0.85), 8, 4)
+        sc.ellipsoid((fx(0.012), belt(0.012) - 1.8, zz), (0.9, 0.9, 2.4), "lamp", (0.80, 0.06, 0.05), 8, 4)
 
 
 def build_lamp(sc, l):
@@ -721,7 +774,7 @@ def _paint_band(plan, K, seed, MAT, out, r0, W2):
     g = base * (1 - t) + dry * t
     g = g * (0.80 + 0.35 * mid[:, None]) * (0.86 + 0.22 * fine[:, None]) * (0.9 + 0.18 * blade[:, None])
     flowers = hash2(gx[m] * 0.7, gy[m] * 0.7, seed + 11) > 0.9985
-    g[flowers] = np.array([0.85, 0.82, 0.55])
+    g[flowers] = g[flowers] * 0.55 + np.array([0.80, 0.78, 0.50]) * 0.45
     out[m] = g
 
     # Asphalt (roads and the lot): grain, stains, patches, cracks.
@@ -767,11 +820,22 @@ def _paint_band(plan, K, seed, MAT, out, r0, W2):
     if m.any():
         n = fbm(gx[m] / 3, gy[m] / 3, 3, seed + 51)
         c = np.stack([0.30 + 0 * n, 0.20 + 0 * n, 0.13 + 0 * n], -1) * (0.7 + 0.5 * n[:, None])
-        f = hash2(gx[m] * 0.55, gy[m] * 0.55, seed + 52)
-        cols = np.array([[0.85, 0.15, 0.15], [0.95, 0.80, 0.20], [0.65, 0.35, 0.75], [0.95, 0.95, 0.92]])
-        pick = (hash2(gx[m] * 0.55, gy[m] * 0.55, seed + 53) * 4).astype(int) % 4
-        sel = f > 0.80
-        c[sel] = cols[pick[sel]]
+        # Flowers: small round blooms in clumps, a little leaf green between.
+        cell = 0.9
+        fx_, fy_ = gx[m] * cell, gy[m] * cell
+        ix, iy = np.floor(fx_), np.floor(fy_)
+        ox = hash2(ix, iy, seed + 54) * 0.6 + 0.2
+        oy = hash2(ix, iy, seed + 55) * 0.6 + 0.2
+        dd = (fx_ - ix - ox) ** 2 + (fy_ - iy - oy) ** 2
+        clump = fbm(gx[m] / 7, gy[m] / 7, 2, seed + 56)
+        f = hash2(ix, iy, seed + 52)
+        cols = np.array([[0.72, 0.14, 0.16], [0.90, 0.74, 0.22], [0.55, 0.32, 0.62], [0.88, 0.86, 0.80]])
+        pick = (hash2(ix, iy, seed + 53) * 4).astype(int) % 4
+        leafy = (dd < 0.16) & (clump > 0.45)
+        c[leafy] = c[leafy] * 0.4 + np.array([0.16, 0.30, 0.10]) * 0.6
+        sel = (dd < 0.05) & (f > 0.55) & (clump > 0.5)
+        shade = (1.0 - dd[sel] * 6)[:, None]
+        c[sel] = cols[pick[sel]] * (0.75 + 0.25 * shade)
         out[m] = c
 
     # Road markings: worn yellow centre dashes, white crossings and stalls.
@@ -1200,3 +1264,81 @@ def build_scene(plan, c_attr):
         build_lamp(sc, l)
     build_props(sc, plan, c_attr)
     return sc
+
+
+# ---------------------------------------------------------------------------
+# Unlit ground maps for real-time renderers (the /next/ edition)
+
+def _blur_f(a, r):
+    """Box blur a float image twice (about a Gaussian), radius r pixels."""
+    for _ in range(2):
+        for ax in (0, 1):
+            c = np.cumsum(np.pad(a, [(r + 1, r) if i == ax else (0, 0) for i in range(2)], mode="edge"), axis=ax)
+            if ax == 0:
+                a = (c[2 * r + 1:] - c[:-2 * r - 1]) / (2 * r + 1)
+            else:
+                a = (c[:, 2 * r + 1:] - c[:, :-2 * r - 1]) / (2 * r + 1)
+    return a.astype(np.float32)
+
+
+def ground_maps(plan, K):
+    """Albedo, normal and roughness images of the ground at K x the plan.
+
+    Unlike the level art these carry no lighting or shadows: a renderer
+    lights them itself.  Heights: walks and lawns sit above the road (the
+    curb), slab joints and cracks are sunk, grass and asphalt get fine
+    relief.  Returns three uint8 arrays: (h, w, 3), (h, w, 3), (h, w)."""
+    alb, MAT = paint_ground(plan, K)
+    H2, W2 = MAT.shape
+    seed = plan.get("seed", 1)
+    base = np.array([2.2, 0.0, 2.6, 0.0, 1.6, 2.0, 1.2], np.float32)   # by MAT id, real units
+    rough_base = np.array([0.95, 0.86, 0.82, 0.84, 0.97, 1.0, 0.8], np.float32)
+    hgt = base[MAT]
+    hgt = _blur_f(hgt, max(1, int(round(0.8 * K))))
+    rough = rough_base[MAT]
+    band = 256
+    for r0 in range(0, H2, band):
+        r1 = min(H2, r0 + band)
+        yy, xx = np.mgrid[r0:r1, 0:W2].astype(np.float32)
+        gx, gy = (xx + 0.5) / K, (yy + 0.5) / K
+        m = MAT[r0:r1]
+        h = hgt[r0:r1]
+        r = rough[r0:r1]
+        g = m == 0
+        h[g] += 0.5 * vnoise(gx[g] * 1.6, gy[g] * 0.5, seed + 3) + 0.35 * hash2(gx[g] * K, gy[g] * K, seed + 9)
+        a = (m == 1) | (m == 3)
+        h[a] += 0.25 * hash2(gx[a] * K, gy[a] * K, seed + 21) + 0.3 * fbm(gx[a] / 6, gy[a] / 6, 2, seed + 26)
+        crack = a.copy()
+        crack[a] = (np.abs(fbm(gx[a] / 26, gy[a] / 26, 4, seed + 24) - 0.5) < 0.005) & \
+                   (fbm(gx[a] / 60, gy[a] / 60, 2, seed + 25) > 0.58)
+        h[crack] -= 0.8
+        r[a] -= 0.12 * fbm(gx[a] / 40, gy[a] / 40, 3, seed + 22)
+        w = (m == 2) | (m == 6)
+        slab = 18.0
+        sx, sy = gx[w] / slab, gy[w] / slab
+        jx = np.minimum((sx % 1) * slab, (1 - sx % 1) * slab)
+        jy = np.minimum((sy % 1) * slab, (1 - sy % 1) * slab)
+        h[w] -= 0.7 * (np.minimum(jx, jy) < 0.6 / K + 0.25)
+        h[w] += 0.12 * hash2(gx[w] * K, gy[w] * K, seed + 32) + 0.15 * (hash2(sx, sy, seed + 31) - 0.5)
+        p = (m == 4) | (m == 5)
+        h[p] += 0.5 * hash2(gx[p] * 1.5, gy[p] * 1.5, seed + 42)
+        # Painted lines are smoother and shinier: find them by colour.
+        al = alb[r0:r1]
+        paint = (al.min(-1) > 0.55) & ((m == 1) | (m == 3))
+        paint |= (al[..., 0] > 0.6) & (al[..., 2] < 0.35) & ((m == 1) | (m == 3))
+        r[paint] = 0.6
+    # Normals from the height field (real units per pixel: 1/K across).
+    dx = np.zeros_like(hgt)
+    dy = np.zeros_like(hgt)
+    dx[:, 1:-1] = (hgt[:, 2:] - hgt[:, :-2]) * K / 2
+    dy[1:-1, :] = (hgt[2:, :] - hgt[:-2, :]) * K / (2 * R2)
+    n = np.stack([-dx, -dy, np.ones_like(hgt)], -1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    # Tangent space of a ground plane seen from above: x east, y north (up the image).
+    nm = np.empty((H2, W2, 3), np.uint8)
+    nm[..., 0] = np.clip((n[..., 0] * 0.5 + 0.5) * 255, 0, 255)
+    nm[..., 1] = np.clip((-n[..., 1] * 0.5 + 0.5) * 255, 0, 255)
+    nm[..., 2] = np.clip((n[..., 2] * 0.5 + 0.5) * 255, 0, 255)
+    albedo = (np.clip(alb, 0, 1) ** (1 / 1.0) * 255 + 0.5).astype(np.uint8)
+    rgh = (np.clip(rough, 0.05, 1) * 255).astype(np.uint8)
+    return albedo, nm, rgh

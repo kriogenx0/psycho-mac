@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { SZ, SH } from './consts.js';
+import { sceneMaterial, leafMaterial, surfaceUV, detailSet } from './materials.js';
 
 const GLOW = new Set(['lamp']);
 
@@ -23,21 +24,31 @@ export class World {
     this.group = new THREE.Group();
     scene.add(this.group);
     this.objects = [];   // meshes by scene object id
-    this.buildGround(assets.ground);
+    this.assets = assets;
+    this.buildGround(assets.ground, assets.groundN, assets.groundR);
     this.buildScene(assets.sceneBuf, plan.scene);
     this.readTerrain(assets.terrain);
   }
 
-  buildGround(tex) {
+  buildGround(tex, nrm, rgh) {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, metalness: 0 });
+    if (nrm) { nrm.anisotropy = 8; mat.normalMap = nrm; mat.normalScale.set(1.4, 1.4); }
+    if (rgh) { rgh.anisotropy = 8; mat.roughnessMap = rgh; }
     const g = new THREE.PlaneGeometry(this.W, this.D).rotateX(-Math.PI / 2).translate(this.W / 2, 0, this.D / 2);
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex }));
+    const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true;
     this.group.add(m);
-    const out = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000).rotateX(-Math.PI / 2),
-      new THREE.MeshLambertMaterial({ color: 0x2c3a22 }));
-    out.position.set(this.W / 2, -0.5, this.D / 2);
+    // Beyond the map: lawn that carries on out of view (detail-textured).
+    const set = detailSet('stucco');
+    const outMat = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(0.20, 0.30, 0.12, THREE.SRGBColorSpace),
+      normalMap: set.normalMap, roughness: 0.95 });
+    const og = new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2);
+    const uv = og.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 150, uv.getY(i) * 150);
+    const out = new THREE.Mesh(og, outMat);
+    out.position.set(this.W / 2, -0.6, this.D / 2);
+    out.receiveShadow = true;
     this.group.add(out);
   }
 
@@ -59,49 +70,130 @@ export class World {
     }
     const mats = meta.mats;
     const col = new THREE.Color();
-    for (const [oid, tris] of byObj) {
-      const k = tris.length * 9;
-      const pos = new Float32Array(k), nrm = new Float32Array(k), cc = new Float32Array(k), em = new Float32Array(k);
-      tris.forEach((t, i) => {
-        pos.set(V.subarray(t * 9, t * 9 + 9), i * 9);
-        nrm.set(N.subarray(t * 9, t * 9 + 9), i * 9);
-        col.setRGB(C[t * 3] / 255, C[t * 3 + 1] / 255, C[t * 3 + 2] / 255, THREE.SRGBColorSpace);
-        const mat = mats[M[t]];
-        // A little variation so flat surfaces read as materials.
-        let k2 = 1;
-        if (mat === 'siding' || mat === 'shingle' || mat === 'brick') k2 = 0.94 + 0.12 * fract(Math.sin(t * 12.9898) * 43758.5);
-        const glow = GLOW.has(mat) ? 1 : 0;
-        for (let v = 0; v < 3; v++) {
-          cc[i * 9 + v * 3] = col.r * k2; cc[i * 9 + v * 3 + 1] = col.g * k2; cc[i * 9 + v * 3 + 2] = col.b * k2;
-          em[i * 9 + v * 3] = glow; em[i * 9 + v * 3 + 1] = glow * 0.9; em[i * 9 + v * 3 + 2] = glow * 0.6;
+    const matCache = this.matCache = new Map();
+    const getMat = (name) => {
+      if (!matCache.has(name)) {
+        let m = sceneMaterial(name, { side: THREE.DoubleSide });
+        if (name === 'sign' && this.assets.signs && this.assets.signs[0]) {
+          const t = this.assets.signs[0]; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+          m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5, metalness: 0, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.15 });
+          m.userData.tile = 1;
+          m.userData.sign = true;
         }
-      });
+        matCache.set(name, m);
+      }
+      return matCache.get(name);
+    };
+    for (const [oid, tris] of byObj) {
+      // Group this object's triangles by material.
+      const byMat = new Map();
+      for (const t of tris) {
+        const mn = mats[M[t]];
+        let a = byMat.get(mn);
+        if (!a) byMat.set(mn, a = []);
+        a.push(t);
+      }
+      const total = tris.length * 9;
+      const pos = new Float32Array(total), nrm = new Float32Array(total), cc = new Float32Array(total);
+      const uv = new Float32Array(tris.length * 6);
       const g = new THREE.BufferGeometry();
+      const materials = [];
+      let at = 0;
+      for (const [mn, list] of byMat) {
+        const start = at;
+        const m = getMat(mn);
+        for (const t of list) {
+          pos.set(V.subarray(t * 9, t * 9 + 9), at * 9);
+          nrm.set(N.subarray(t * 9, t * 9 + 9), at * 9);
+          col.setRGB(C[t * 3] / 255, C[t * 3 + 1] / 255, C[t * 3 + 2] / 255, THREE.SRGBColorSpace);
+          // Small per-face variation so repeated elements differ.
+          const k2 = 0.95 + 0.1 * fract(Math.sin(t * 12.9898) * 43758.5);
+          for (let v = 0; v < 3; v++) {
+            cc[at * 9 + v * 3] = col.r * k2; cc[at * 9 + v * 3 + 1] = col.g * k2; cc[at * 9 + v * 3 + 2] = col.b * k2;
+          }
+          at++;
+        }
+        const sub = pos.subarray(start * 9, at * 9);
+        if (m.userData.sign) {
+          // Map the sign picture over the face's own bounds.
+          let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+          for (let i = 0; i < sub.length; i += 3) { x0 = Math.min(x0, sub[i]); x1 = Math.max(x1, sub[i]); y0 = Math.min(y0, sub[i + 1]); y1 = Math.max(y1, sub[i + 1]); }
+          for (let i = 0, k = start * 6; i < sub.length; i += 3, k += 2) { uv[k] = (sub[i] - x0) / (x1 - x0); uv[k + 1] = (sub[i + 1] - y0) / (y1 - y0); }
+        } else {
+          surfaceUV(sub, null, m.userData.tile || 40, uv, start * 6);
+        }
+        g.addGroup(start * 3, (at - start) * 3, materials.length);
+        materials.push(m);
+      }
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
       g.setAttribute('color', new THREE.BufferAttribute(cc, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       const group = meta.objects[oid] ? meta.objects[oid].group : 'none';
-      const anyGlow = tris.some(t => GLOW.has(mats[M[t]]));
-      const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide,
-        emissive: anyGlow ? 0xfff0b0 : 0x000000, emissiveIntensity: anyGlow ? 0.0 : 0 });
-      if (anyGlow) {
-        // Only the lamp heads glow: tint by a per-vertex flag.
-        g.setAttribute('glow', new THREE.BufferAttribute(em, 3));
-        material.onBeforeCompile = (sh) => {
-          sh.vertexShader = sh.vertexShader.replace('#include <color_pars_vertex>', '#include <color_pars_vertex>\nattribute vec3 glow; varying vec3 vGlow;')
-            .replace('#include <color_vertex>', '#include <color_vertex>\nvGlow = glow;');
-          sh.fragmentShader = sh.fragmentShader.replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nvarying vec3 vGlow;')
-            .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow * 1.2;');
-        };
-      }
-      const mesh = new THREE.Mesh(g, material);
+      const mesh = new THREE.Mesh(g, materials);
       mesh.castShadow = group !== 'border';
       mesh.receiveShadow = true;
       mesh.userData.group = group;
       mesh.userData.front = meta.objects[oid] ? meta.objects[oid].front : 0;
       this.group.add(mesh);
       this.objects.push(mesh);
+      if (byMat.has('leaf')) this.addLeafCards(mesh, byMat.get('leaf').length, g, materials.indexOf(getMat('leaf')));
     }
+  }
+
+  // Foliage: cover leafy shapes with many small alpha-cut leaf cards, and
+  // darken the shape underneath so it reads as the shade inside the crown.
+  addLeafCards(mesh, nTris, g, mi) {
+    const grp = g.groups[mi];
+    const pos = g.attributes.position.array, nrm = g.attributes.normal.array, cc = g.attributes.color.array;
+    const s0 = grp.start / 3, s1 = s0 + grp.count / 3;
+    let area = 0;
+    const areas = [];
+    for (let t = s0; t < s1; t++) {
+      const o = t * 9;
+      const ax = pos[o + 3] - pos[o], ay = pos[o + 4] - pos[o + 1], az = pos[o + 5] - pos[o + 2];
+      const bx = pos[o + 6] - pos[o], by = pos[o + 7] - pos[o + 1], bz = pos[o + 8] - pos[o + 2];
+      area += 0.5 * Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+      areas.push(area);
+    }
+    const count = Math.min(6000, Math.max(30, Math.round(area / 22)));
+    if (!this.leafGeo) this.leafGeo = new THREE.PlaneGeometry(1, 1);
+    if (!this.leafMat) this.leafMat = leafMaterial();
+    const inst = new THREE.InstancedMesh(this.leafGeo, this.leafMat, count);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), n = new THREE.Vector3();
+    const sc = new THREE.Vector3(), up = new THREE.Vector3(0, 0, 1), c = new THREE.Color();
+    let seed = (mesh.id * 7919) % 2147483647 || 1;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < count; i++) {
+      const r = rnd() * area;
+      let lo = 0, hi = areas.length - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (areas[mid] < r) lo = mid + 1; else hi = mid; }
+      const t = s0 + lo, o = t * 9;
+      let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      const w = 1 - u - v;
+      p.set(pos[o] * w + pos[o + 3] * u + pos[o + 6] * v, pos[o + 1] * w + pos[o + 4] * u + pos[o + 7] * v, pos[o + 2] * w + pos[o + 5] * u + pos[o + 8] * v);
+      n.set(nrm[o] * w + nrm[o + 3] * u + nrm[o + 6] * v, nrm[o + 1] * w + nrm[o + 4] * u + nrm[o + 7] * v, nrm[o + 2] * w + nrm[o + 5] * u + nrm[o + 8] * v).normalize();
+      // Face mostly outwards, tilted randomly.
+      n.x += (rnd() - 0.5) * 1.2; n.y += (rnd() - 0.5) * 1.2 + 0.25; n.z += (rnd() - 0.5) * 1.2; n.normalize();
+      q.setFromUnitVectors(up, n);
+      const spin = new THREE.Quaternion().setFromAxisAngle(up, rnd() * Math.PI * 2);
+      q.multiply(spin);
+      const size = 9 + rnd() * 8;
+      p.addScaledVector(n, (rnd() - 0.3) * 3);
+      m4.compose(p, q, sc.set(size, size, size));
+      inst.setMatrixAt(i, m4);
+      const k = 0.7 + rnd() * 0.5;
+      c.setRGB(cc[o] * 1.25 * k, cc[o + 1] * 1.2 * k, cc[o + 2] * 1.1 * k);
+      inst.setColorAt(i, c);
+    }
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    inst.userData.noAO = true;
+    inst.userData.group = mesh.userData.group;
+    mesh.add(inst);
+    // The shape itself becomes the dark inside of the foliage.
+    for (let t = s0; t < s1; t++) for (let k = 0; k < 9; k++) cc[t * 9 + k] *= 0.6;
+    g.attributes.color.needsUpdate = true;
   }
 
   readTerrain(img) {

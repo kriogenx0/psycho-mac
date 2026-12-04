@@ -188,6 +188,25 @@ def export_scene(plan, out_dir):
             nq = (q - qc) / (a * a)
             ny = max(P[1] - yc, 0) / (bb * bb)
             N[t, k] = (0, ny, nq) if axis == 0 else (nq, ny, 0)
+    # Kind 5: smooth normals welded over shared vertex positions per object.
+    k5 = np.nonzero(kind == 5)[0]
+    if len(k5):
+        AN = np.cross(V[k5, 1] - V[k5, 0], V[k5, 2] - V[k5, 0])   # area-weighted, winding kept
+        ob = np.array(sc.oid)[k5]
+        key = np.round(V[k5] * 20).astype(np.int64)                  # (m, 3, 3)
+        flat = np.concatenate([np.repeat(ob[:, None], 3, 1)[..., None], key], axis=2).reshape(-1, 4)
+        _, inv = np.unique(flat, axis=0, return_inverse=True)
+        inv = inv.reshape(-1)
+        acc = np.zeros((inv.max() + 1, 3))
+        np.add.at(acc, inv, np.repeat(AN, 3, axis=0))
+        SN = acc[inv].reshape(-1, 3, 3)
+        # Point welded normals outwards, away from the object's centre.
+        cen = np.zeros((ob.max() + 1, 3)); cnt = np.zeros(ob.max() + 1)
+        np.add.at(cen, ob, V[k5].mean(1)); np.add.at(cnt, ob, 1)
+        cen = cen / np.maximum(cnt, 1)[:, None]
+        flip = (np.einsum("mkj,mkj->mk", SN, V[k5] - cen[ob][:, None, :]) < 0)
+        SN[flip] *= -1
+        N[k5] = SN
     N /= np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-9)
     mats = sorted(set(sc.mat))
     groups = sorted(set(o["group"] for o in sc.objects))
@@ -216,12 +235,17 @@ def export_scene(plan, out_dir):
 
 
 def export_hd_ground(plan, out_dir, K=2):
+    """Unlit ground maps at 2x: colour, normal (relief) and roughness."""
     import scene as S
-    g, _ = S.paint_ground(plan, K)
-    img = Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8), "RGB")
-    p = "maps/%s.ground.jpg" % plan["name"]
-    img.save(os.path.join(out_dir, p), quality=88, optimize=True)
-    return p
+    alb, nrm, rgh = S.ground_maps(plan, K)
+    name = plan["name"]
+    p = "maps/%s.ground.jpg" % name
+    Image.fromarray(alb, "RGB").save(os.path.join(out_dir, p), quality=90, optimize=True)
+    pn = "maps/%s.ground.n.webp" % name
+    Image.fromarray(nrm, "RGB").save(os.path.join(out_dir, pn), quality=92, method=4)
+    pr = "maps/%s.ground.r.jpg" % name
+    Image.fromarray(rgh, "L").save(os.path.join(out_dir, pr), quality=90)
+    return p, pn, pr
 
 
 # -- the realm: what the classic level file holds ------------------------------
@@ -321,7 +345,7 @@ def main():
     game["items"] = realms.ITEM
     for plan, m in zip(maps.MAPS, game["maps"]):
         m["scene"] = export_scene(plan, out)
-        m["hd_ground"] = export_hd_ground(plan, out)
+        m["hd_ground"], m["ground_normal"], m["ground_rough"] = export_hd_ground(plan, out)
         if args.tmp:
             m["realm"] = parse_realm(os.path.join(args.tmp, "realms", plan["name"] + ".txt"), ids)
             m["terrain"] = export_terrain(plan, args.tmp, out)

@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { UNIT } from './consts.js';
+import { sceneMaterial, surfaceUV } from './materials.js';
 
 const QUADS = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]];
 const D2R = Math.PI / 180;
@@ -60,28 +61,58 @@ export const WEAPON_PROP = {
   CFirestreamID: 'flmthrower', CDoubleBarrelID: 'shotgun',
 };
 
+const SKIN_MATS = new Set(['skin', 'mouth', 'eyes']);
+
+// Smooth-shaded body: normals welded over each rest vertex, colours kept per
+// face (crisp seams between clothes), skin and clothes in two groups.
 function bodyGeometry(body, scheme, pal) {
+  const order = [];
+  body.tris.forEach((t, ti) => { if (SKIN_MATS.has(body.matNames[body.mats[ti]])) order.push(ti); });
+  const nSkin = order.length;
+  body.tris.forEach((t, ti) => { if (!SKIN_MATS.has(body.matNames[body.mats[ti]])) order.push(ti); });
   const n = body.tris.length * 3;
-  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), nrm = new Float32Array(n * 3);
   const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  // Area-weighted normal per rest vertex.
+  const vn = new Float32Array(body.rest.length * 3);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (const t of body.tris) {
+    a.fromArray(body.rest[t[0]]); b.fromArray(body.rest[t[1]]); c.fromArray(body.rest[t[2]]);
+    c.sub(b); a.sub(b); c.cross(a);
+    for (const idx of t) { vn[idx * 3] += c.x; vn[idx * 3 + 1] += c.y; vn[idx * 3 + 2] += c.z; }
+  }
   let v = 0;
-  body.tris.forEach((t, ti) => {
-    const c = pal[scheme[body.matNames[body.mats[ti]]] || 1];
+  for (const ti of order) {
+    const t = body.tris[ti];
+    const cl = pal[scheme[body.matNames[body.mats[ti]]] || 1];
     for (const idx of t) {
       const p = body.rest[idx];
       pos[v * 3] = p[0]; pos[v * 3 + 1] = p[1]; pos[v * 3 + 2] = p[2];
-      col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b;
+      a.fromArray(vn, idx * 3).normalize();
+      nrm[v * 3] = a.x; nrm[v * 3 + 1] = a.y; nrm[v * 3 + 2] = a.z;
+      col[v * 3] = cl.r; col[v * 3 + 1] = cl.g; col[v * 3 + 2] = cl.b;
       body.weights[idx].forEach(([j, w], k) => { si[v * 4 + k] = j + 1; sw[v * 4 + k] = w; });
       v++;
     }
-  });
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
-  g.computeVertexNormals();
+  // Planar texture coordinates for the fine detail maps (weave, pores).
+  g.setAttribute('uv', new THREE.BufferAttribute(surfaceUV(pos, null, 1, new Float32Array(n * 2)), 2));
+  g.addGroup(0, nSkin * 3, 0);
+  g.addGroup(nSkin * 3, n - nSkin * 3, 1);
   return g;
+}
+
+function bodyMaterials() {
+  const skin = sceneMaterial('skin');
+  skin.userData.tile = 1;
+  const cloth = sceneMaterial('fabric');
+  return [skin, cloth];
 }
 
 const _eu = new THREE.Euler();
@@ -94,7 +125,7 @@ function eulerMatrix(e, out) {
 
 export class Rig {
   constructor(data, pal, family, scheme, weaponProp) {
-    if (!bodyMat) bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    if (!bodyMat) bodyMat = bodyMaterials();
     this.data = data;
     const body = data.bodies[family] || data.bodies.man;
     const sIdx = scheme % body.schemes.length;
@@ -124,6 +155,7 @@ export class Rig {
     mesh.add(this.root);
     mesh.bind(skeleton, new THREE.Matrix4());
     mesh.castShadow = true;
+    mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     this.mesh = mesh;
     this.group = new THREE.Group();
