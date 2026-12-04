@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b0b0c">
-<title>Psycho</title>
+<title>Postal Ported</title>
 <style>
   :root { --bg:#0b0b0c; --panel:#161618; --fg:#e8e6e3; --muted:#9a968f; --accent:#c8102e; --line:#2a2a2e; }
   * { box-sizing: border-box; }
@@ -105,11 +105,11 @@
 </head>
 <body>
 <div id="loader">
-  <h1 id="ed-title">Psycho</h1>
+  <h1 id="ed-title">Postal Ported</h1>
   <p class="sub" id="ed-sub">A top-down rampage for the browser.</p>
   <nav id="editions" aria-label="Edition">
-    <a href="/" data-ed="psycho"><b>Psycho</b><span>Our own game: original neighbourhood, art and people.</span></a>
-    <a href="/next/" data-ed="ported"><b>Postal ported</b><span>The classic game's rules, rebuilt natively for the browser in 3D.</span></a>
+    <a href="/next/" data-ed="native"><b>Psycho</b><span>Our own game, written from scratch for the browser in 3D.</span></a>
+    <a href="/" data-ed="psycho"><b>Postal Ported</b><span>The classic game's engine, ported to the browser, with original art.</span></a>
     <a href="/postal/" data-ed="postal"><b>Postal <small>Password</small></b><span>The original 1997 game with its own levels, art and sound.</span></a>
   </nav>
   <div id="need">
@@ -195,9 +195,10 @@
 </template>
 <script>
 (function () {
-  // Editions: this page runs Psycho at / and the Postal edition (the original
-  // game's own data, behind a password) at /postal/. Postal ported is the
-  // native 3D game at /next/. Each edition keeps its own files and saves.
+  // Editions: this page runs Postal Ported (the classic engine with our own
+  // data; internally still "psycho") at / and the Postal edition (the original
+  // game's own data, behind a password) at /postal/. Psycho is the native
+  // 3D game at /next/. Each edition keeps its own files and saves.
   var EDITION = /^\/postal(\/|$)/.test(location.pathname) ? 'postal' : 'psycho';
   var GAME = EDITION === 'postal' ? '/game-postal' : '/game';
   var HOME = EDITION === 'postal' ? '/home/postal' : '/home/web_user';

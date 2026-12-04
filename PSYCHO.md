@@ -48,8 +48,10 @@ music and more levels are still to come.
 
 The start card lets players pick one of three editions:
 
-- **Psycho** (`/`): this engine with Psycho's own data (above).
-- **Postal ported** (`/next/`): the native three.js game in `game/`.
+- **Psycho** (`/next/`): the native three.js game in `game/`, our own code.
+- **Postal Ported** (`/`): this engine (the classic C++ code, ported to the
+  browser) with Psycho's own data (above). Internally the page still calls
+  this edition `psycho`, and its in-game title cards still say Psycho.
 - **Postal** (`/postal/`): this same page and engine playing the original
   game's own data pack, which is not ours to share. nginx serves everything
   under `/postal/` only with the password from `PSYCHO_USER` /
