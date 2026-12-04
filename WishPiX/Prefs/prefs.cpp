@@ -917,8 +917,12 @@ int16_t	RPrefs::GetIteratorToVariable(	// Returns 0 if successfull, non-zero oth
 // Psycho: replaces the original game's name with ours, in place and keeping
 // case ("Postal" and "Psycho" have the same length).
 ////////////////////////////////////////////////////////////////////////////////
+bool g_bPsychoKeepNames = false;
+
 void PsychoRename(char* psz)
 	{
+	if (g_bPsychoKeepNames)
+		return;
 	static const char szFrom[] = "postal";
 	static const char szTo[] = "psycho";
 	for (char* p = psz; p && *p; p++)

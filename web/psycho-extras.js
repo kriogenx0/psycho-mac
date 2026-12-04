@@ -14,7 +14,7 @@
   'use strict';
   if (typeof document === 'undefined') return;
 
-  var INI = '/game/POSTAL.INI', DEFAULT_INI = '/defaults/POSTAL.INI';
+  var INI = (Module.psychoGameDir || '/game') + '/POSTAL.INI', DEFAULT_INI = '/defaults/POSTAL.INI';
   var SAVE_KEY = 'F8', LOAD_KEY = 'F9';
   var running = false, paused = false, gateWaiters = [];
   var $ = function (id) { return document.getElementById(id); };
@@ -164,7 +164,7 @@
   var dbp = null;
   function db() {
     if (!dbp) dbp = new Promise(function (res, rej) {
-      var r = indexedDB.open('psycho-saves', 1);
+      var r = indexedDB.open(Module.psychoEdition === 'postal' ? 'psycho-saves-postal' : 'psycho-saves', 1);
       r.onupgradeneeded = function () { r.result.createObjectStore('slots', { keyPath: 'slot' }); };
       r.onsuccess = function () { res(r.result); };
       r.onerror = function () { rej(r.error); };

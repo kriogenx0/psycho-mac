@@ -41,9 +41,28 @@ music and more levels are still to come.
 - The `Dockerfile` builds it in its `forge` stage and serves it as
   `data/psycho-original.tar.gz` with `data/manifest.json`; the page unpacks
   it into browser storage. A new pack version clears the old files first.
-- Nothing from the original 1997 game is loaded. The old private pack in
-  Spaces is only used if Coolify sets `PSYCHO_DATA_SOURCE=private`
-  (`web/entrypoint.d/`). Never commit third-party game data here.
+- Nothing from the original 1997 game is loaded at `/`. Never commit
+  third-party game data here.
+
+## Editions
+
+The start card lets players pick one of three editions:
+
+- **Psycho** (`/`): this engine with Psycho's own data (above).
+- **Postal ported** (`/next/`): the native three.js game in `game/`.
+- **Postal** (`/postal/`): this same page and engine playing the original
+  game's own data pack, which is not ours to share. nginx serves everything
+  under `/postal/` only with the password from `PSYCHO_USER` /
+  `PSYCHO_PASSWORD` (user defaults to `postal`); without a password the
+  edition is off and the picker greys it out (`/editions.json`). At start,
+  `web/entrypoint.d/20-psycho-data.sh` and `30-psycho-hd.sh` fetch the private
+  pack and its AI level art from `PSYCHO_DATA_URL` into
+  `/usr/share/nginx/postal-data/`, outside the public web root.
+- The page tells the engine `PSYCHO_EDITION=postal`, which turns off Psycho's
+  title cards (`/psycho-brand/`) and renaming (`PsychoRename`). Voice lines
+  are still remapped at compile time. Each edition keeps its own browser
+  storage (`/game` + `/home/web_user` vs `/game-postal` + `/home/postal`, and
+  the `psycho-saves` / `psycho-saves-postal` save databases).
 
 ## Building
 
@@ -93,8 +112,7 @@ when the art is available).
   render to `data/hd/` (`<hood>.webp`, `<hood>.idx.gz`, `manifest.json`), and
   the Dockerfile serves it next to the data pack. The engine's own 8-bit
   background is the same render reduced to the palette, so the two match.
-- The private pack (`PSYCHO_DATA_SOURCE=private`) uses AI-upscaled art
-  instead, built as below.
+- The Postal edition's pack uses AI-upscaled art instead, built as below.
 
 - `tools/ai-art/build_hd_pack.py` composites each level's background with its
   static layers (buildings, trees, cars: the `.say` sprites), upscales it 4x
@@ -179,7 +197,7 @@ engine still runs the whole game, so gameplay, AI and hit boxes are unchanged.
   attribute map's heights (every 4 pixels). `web/psycho-3d.js` builds a
   terrain from it, with walls where heights change, and paints each vertex
   with the art pixel the original camera saw there (`y2d = sin * z - cos * y`).
-  The AI-upscaled art is used when the private pack has it. Faces the 1997
+  The AI-upscaled art is used in the Postal edition. Faces the 1997
   view could not see are filled in (phase 3): ground hidden behind a building
   takes the ground just north of it, mirrored; north-facing walls repeat the
   block's south front (found per cell by walking south to where the height

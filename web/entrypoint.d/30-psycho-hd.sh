@@ -1,14 +1,14 @@
 #!/bin/sh
-# Psycho: fetch the AI-upscaled level art (made from the player's own game
-# data, so it is private like the data pack) and unpack it into data/hd/.
-# Optional: without it the Display panel simply has no "Level art" choice.
+# Psycho: fetch the AI-upscaled level art for the Postal edition (made from
+# the original game's data, so it is private like the data pack) and unpack
+# it into the Postal data folder, served at /postal/data/hd/ behind the
+# password. Optional: without it the Display panel simply has no "Level art"
+# choice.
 #
 #   PSYCHO_HD_URL  defaults to postal-hd.tar next to PSYCHO_DATA_URL;
 #                  uses the same PSYCHO_DATA_REGION / KEY_ID / SECRET.
-OUT=/usr/share/nginx/html/data/hd
-# The image ships Psycho's own original data (built by tools/forge in the
-# Dockerfile). Only PSYCHO_DATA_SOURCE=private swaps in a private pack.
-[ "$PSYCHO_DATA_SOURCE" = "private" ] || { echo "psycho: serving the original Psycho data"; exit 0; }
+OUT=/usr/share/nginx/postal-data/hd
+[ -n "$PSYCHO_PASSWORD" ] || exit 0
 [ -n "$PSYCHO_DATA_URL$PSYCHO_HD_URL" ] || exit 0
 URL=${PSYCHO_HD_URL:-$(dirname "$PSYCHO_DATA_URL")/postal-hd.tar}
 TMP=/tmp/psycho-hd.tar

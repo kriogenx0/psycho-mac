@@ -776,9 +776,14 @@ int main(int argc, char **argv)
 	// Psycho's own title cards and credits (web/brand) replace any that come
 	// with the loaded game data.
 	{
+	// The Postal edition (PSYCHO_EDITION=postal, set by the page at /postal/)
+	// plays the original game's own data as it is: no Psycho title cards and
+	// no renaming.
+	const char* pszEdition = getenv("PSYCHO_EDITION");
+	g_bPsychoKeepNames = (pszEdition != NULL && strcmp(pszEdition, "postal") == 0);
 	const char* pszBrand = getenv("PSYCHO_BRAND_DIR");
 	#ifdef __EMSCRIPTEN__
-	if (pszBrand == NULL)
+	if (pszBrand == NULL && !g_bPsychoKeepNames)
 		pszBrand = "/psycho-brand/";
 	#endif
 	if (pszBrand != NULL)

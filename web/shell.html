@@ -77,6 +77,16 @@
   #foot a:hover, #foot button:hover { color:var(--fg); }
   #foot button { all:unset; cursor:pointer; }
   #foot button[hidden] { display:none; }
+  /* Edition picker on the start card. */
+  #editions { display:flex; flex-direction:column; gap:8px; margin:0 0 18px; }
+  #editions a { display:flex; flex-direction:column; gap:2px; padding:10px 14px; border:1px solid var(--line);
+    border-radius:10px; color:var(--fg); text-decoration:none; background:rgba(255,255,255,.02); }
+  #editions a:hover { border-color:#4a4a50; background:rgba(255,255,255,.05); }
+  #editions a[aria-current=page] { border-color:var(--accent); background:rgba(200,16,46,.12); }
+  #editions a.off { opacity:.45; pointer-events:none; }
+  #editions b { font-size:15px; display:flex; align-items:center; gap:8px; }
+  #editions b small { font-weight:500; font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:0 7px; }
+  #editions span { font-size:13px; color:var(--muted); line-height:1.35; }
   h1 { margin:0 0 4px; font-size:34px; letter-spacing:.08em; color:var(--accent); text-transform:uppercase; }
   .sub { color:var(--muted); margin:0 0 20px; }
   p { margin:0 0 12px; }
@@ -95,8 +105,13 @@
 </head>
 <body>
 <div id="loader">
-  <h1>Psycho</h1>
-  <p class="sub">A top-down rampage for the browser.</p>
+  <h1 id="ed-title">Psycho</h1>
+  <p class="sub" id="ed-sub">A top-down rampage for the browser.</p>
+  <nav id="editions" aria-label="Edition">
+    <a href="/" data-ed="psycho"><b>Psycho</b><span>Our own game: original neighbourhood, art and people.</span></a>
+    <a href="/next/" data-ed="ported"><b>Postal ported</b><span>The classic game's rules, rebuilt natively for the browser in 3D.</span></a>
+    <a href="/postal/" data-ed="postal"><b>Postal <small>Password</small></b><span>The original 1997 game with its own levels, art and sound.</span></a>
+  </nav>
   <div id="need">
     <p>This page has the engine only. To play, choose the folder of your copy of the free 2019 release of the original game (the folder that contains <code>res</code>).</p>
     <p>Your files stay in this browser. Nothing is uploaded.</p>
@@ -180,7 +195,32 @@
 </template>
 <script>
 (function () {
-  var GAME = '/game', HOME = '/home/web_user';
+  // Editions: this page runs Psycho at / and the Postal edition (the original
+  // game's own data, behind a password) at /postal/. Postal ported is the
+  // native 3D game at /next/. Each edition keeps its own files and saves.
+  var EDITION = /^\/postal(\/|$)/.test(location.pathname) ? 'postal' : 'psycho';
+  var GAME = EDITION === 'postal' ? '/game-postal' : '/game';
+  var HOME = EDITION === 'postal' ? '/home/postal' : '/home/web_user';
+  (function () {
+    var nav = document.getElementById('editions');
+    var cur = nav.querySelector('[data-ed="' + EDITION + '"]');
+    cur.setAttribute('aria-current', 'page');
+    cur.removeAttribute('href');
+    if (EDITION === 'postal') {
+      document.title = 'Postal';
+      document.getElementById('ed-title').textContent = 'Postal';
+      document.getElementById('ed-sub').textContent = 'The original game, played from your own copy.';
+    } else {
+      // The Postal edition only exists where the server has its data.
+      fetch('/editions.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : {}; }, function () { return {}; })
+        .then(function (e) {
+          if (e.postal) return;
+          var a = nav.querySelector('[data-ed="postal"]');
+          a.classList.add('off'); a.removeAttribute('href');
+          a.querySelector('small').textContent = 'Not set up';
+        });
+    }
+  })();
   var $ = function (id) { return document.getElementById(id); };
   var engineReady = false;
 
@@ -484,6 +524,12 @@
 
   window.Module = {
     canvas: $('canvas'),
+    psychoEdition: EDITION,
+    psychoGameDir: GAME,
+    preRun: [function () {
+      ENV.HOME = HOME;
+      if (EDITION === 'postal') ENV.PSYCHO_EDITION = 'postal';
+    }],
     print: function (t) { console.log(t); },
     printErr: function (t) { console.warn(t); },
     onRuntimeInitialized: function () {
@@ -551,8 +597,11 @@
   $('play').addEventListener('click', function () {
     if (!exists(GAME + '/POSTAL.INI') && exists('/defaults/POSTAL.INI'))
       FS.writeFile(GAME + '/POSTAL.INI', FS.readFile('/defaults/POSTAL.INI'));
-    ensureNoSakDir(GAME + '/POSTAL.INI');
-    ensureNoSakDir('/home/web_user/.local/share/PostalPlus/POSTAL.INI');
+    // The Postal edition's data comes in .sak archives, so it must not get NoSakDir.
+    if (EDITION !== 'postal') {
+      ensureNoSakDir(GAME + '/POSTAL.INI');
+      ensureNoSakDir(HOME + '/.local/share/PostalPlus/POSTAL.INI');
+    }
     $('loader').style.display = 'none';
     $('foot').style.display = 'none';
     $('stage').style.display = 'block';

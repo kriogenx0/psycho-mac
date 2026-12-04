@@ -42,6 +42,8 @@
 
 
 // Psycho: replaces the original game's name with ours, in place.
+// True in the Postal edition: keep the original game's names.
+extern bool g_bPsychoKeepNames;
 void PsychoRename(char* psz);
 
 class RPrefs
