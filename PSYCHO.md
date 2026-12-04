@@ -297,3 +297,11 @@ press Join game, and the host presses Start. No sign-in is needed.
 2. Emscripten build: compiles, links and starts. Not yet played against real
    game data, so expect fixes in audio, input and timing.
 3. Data loading page: done (folder picker + IndexedDB persistence).
+
+## Native 3D edition (`/next/`)
+
+A browser-native rewrite in JavaScript and three.js lives in `game/` and is
+served at https://psycho.danceparty.games/next/. Content is exported from the
+forge sources by `tools/forge/webgame.py` during the Docker build. See
+`game/README.md`. The classic WebAssembly game stays at `/` until the new
+edition matches it.
