@@ -746,8 +746,8 @@ def build_clutter(sc, p, c_attr):
             sc.begin("prop", y + rr * 0.5)
             r = rr * rnd.uniform(0.7, 1.25)
             sc.ellipsoid((RX(x) + rnd.uniform(-3, 3), r * 0.35, RZ(y) + rnd.uniform(-3, 3)),
-                         (r, r * rnd.uniform(0.7, 1.1), r * 0.9), "concrete",
-                         tuple(c * rnd.uniform(0.85, 1.1) for c in rock), 8, 5, jitter=0.18, flat_bottom=0)
+                         (r, r * rnd.uniform(0.7, 1.1), r * 0.9), "stone",
+                         tuple(c * rnd.uniform(0.85, 1.1) for c in rock), 14, 8, jitter=0.18, flat_bottom=0)
             c_attr(x - r * 0.8, y - r * 0.6, x + r * 0.8, y + r * 0.6, int(r * 0.9))
         return
     if kind == "barrier":
