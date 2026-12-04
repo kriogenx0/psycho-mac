@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { UNIT, PERSON_SCALE } from './consts.js';
 import { sceneMaterial, surfaceUV } from './materials.js';
+import { smoothProp } from './props3d.js';
 
 const QUADS = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]];
 const D2R = Math.PI / 180;
@@ -39,6 +40,8 @@ export function propCorners(boxes) {
 }
 
 export function propMesh(data, name, pal) {
+  const smooth = smoothProp(name);
+  if (smooth) return smooth;
   if (!propMat) propMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const key = 'prop:' + name;
   let g = geoCache.get(key);

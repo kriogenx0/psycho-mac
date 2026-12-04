@@ -2,6 +2,7 @@
 // muzzle flashes and explosions.
 
 import * as THREE from 'three';
+import { Fire } from './fire.js';
 
 const MAX_P = 1500;
 
@@ -44,9 +45,9 @@ export class FX {
 
     // Decals.
     this.decals = [];
-    this.decalGeo = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2);
+    this.decalGeo = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
     this.bloodMat = new THREE.MeshBasicMaterial({ color: 0x5a0606, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-    this.scorchMat = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    this.scorchMat = new THREE.MeshBasicMaterial({ color: 0x0d0b0a, transparent: true, opacity: 0.85, alphaMap: scorchTexture(), depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
 
     // Tracers.
     this.tracers = [];
@@ -60,8 +61,7 @@ export class FX {
       scene.add(l);
       this.lights.push(l);
     }
-    this.fireballs = [];
-    this.fireGeo = new THREE.IcosahedronGeometry(1, 2);
+    this.fire = new Fire(scene, this.pmat.uniforms.scale);
     this.shake = 0;
   }
 
@@ -122,25 +122,10 @@ export class FX {
   explosion(x, z) {
     this.flash(x, 50, z, 12, 0.5, 0xff9a40);
     this.shake = Math.max(this.shake, 14);
-    const fb = new THREE.Mesh(this.fireGeo, new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 1, depthWrite: false }));
-    fb.position.set(x, 30, z);
-    fb.userData.t = 0;
-    this.scene.add(fb);
-    this.fireballs.push(fb);
-    for (let i = 0; i < 70; i++) {
-      const a = Math.random() * Math.PI * 2, sp = 80 + Math.random() * 320;
-      this.spawn(x, 12, z, Math.cos(a) * sp, 120 + Math.random() * 380, Math.sin(a) * sp,
-        [1, 0.45 + Math.random() * 0.4, 0.1], 4 + Math.random() * 5, 0.4 + Math.random() * 0.5, { g: 500 });
-    }
-    for (let i = 0; i < 26; i++) {
-      const a = Math.random() * Math.PI * 2, sp = 20 + Math.random() * 70;
-      const k = 0.15 + Math.random() * 0.15;
-      this.spawn(x, 20 + Math.random() * 30, z, Math.cos(a) * sp, 30 + Math.random() * 60, Math.sin(a) * sp,
-        [k, k, k], 18 + Math.random() * 20, 1.6 + Math.random() * 1.2, { g: -20, grow: 30, drag: 1.2 });
-    }
+    this.fire.explosion(x, z);
     for (let i = 0; i < 20; i++) {
       const a = Math.random() * Math.PI * 2, sp = 100 + Math.random() * 250;
-      this.spawn(x, 10, z, Math.cos(a) * sp, 200 + Math.random() * 300, Math.sin(a) * sp, [0.2, 0.18, 0.15], 3.5, 1.5, { g: 900, bounce: true });
+      this.spawn(x, 10, z, Math.cos(a) * sp, 200 + Math.random() * 300, Math.sin(a) * sp, [0.2, 0.18, 0.15], 2 + Math.random() * 1.5, 1.5, { g: 900, bounce: true });
     }
     this.decal(x, z, 38, this.scorchMat);
   }
@@ -192,15 +177,29 @@ export class FX {
       const k = 1 - l.userData.t / l.userData.dur;
       l.intensity = k > 0 ? l.userData.i0 * k : 0;
     }
-    this.fireballs = this.fireballs.filter(f => {
-      f.userData.t += dt;
-      const t = f.userData.t;
-      f.scale.setScalar(20 + 90 * Math.sqrt(t));
-      f.material.opacity = Math.max(0, 1 - t / 0.45);
-      f.material.color.setRGB(1, 0.7 - t, 0.3 - t * 0.6);
-      if (t > 0.45) { this.scene.remove(f); f.material.dispose(); return false; }
-      return true;
-    });
+    this.fire.update(dt);
     this.shake = Math.max(0, this.shake - dt * 40);
   }
+}
+
+// A burn mark: dark at the centre, ragged and streaky towards the edge.
+function scorchTexture() {
+  const n = 256, c = document.createElement('canvas');
+  c.width = c.height = n;
+  const x = c.getContext('2d'), img = x.createImageData(n, n);
+  const rays = Array.from({ length: 64 }, () => 0.65 + Math.random() * 0.45);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const u = (i + 0.5) / n * 2 - 1, v = (j + 0.5) / n * 2 - 1;
+    const r = Math.hypot(u, v), a = (Math.atan2(v, u) / (Math.PI * 2) + 1) * 64;
+    const i0 = Math.floor(a) % 64, f = a - Math.floor(a);
+    const edge = rays[i0] * (1 - f) + rays[(i0 + 1) % 64] * f;
+    let al = Math.max(0, 1 - Math.pow(r / edge, 2.2));
+    al *= 0.75 + 0.25 * Math.random();
+    const k = (j * n + i) * 4;
+    img.data[k] = img.data[k + 1] = img.data[k + 2] = Math.round(al * 255);
+    img.data[k + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  return t;
 }
