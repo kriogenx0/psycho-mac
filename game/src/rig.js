@@ -63,9 +63,59 @@ export const WEAPON_PROP = {
 
 const SKIN_MATS = new Set(['skin', 'mouth', 'eyes']);
 
+// Stockier people (Alex, 2026-12-04: "Units should be thicker"). Height
+// stays the same; each body part is pushed out from its bone's axis by
+// these factors, and shoulders and hips sit wider to match the torso.
+const THICK = { torso: 1.35, limb: 1.5, head: 1.12, end: 1.3 };
+const TORSO = new Set(['pelvis', 'spine', 'neck']);
+const WIDE_JOINTS = new Set(['shoulder_r', 'shoulder_l', 'hip_r', 'hip_l']);
+
+// Skeleton offsets with the shoulders and hips moved out.
+function thickSkeleton(skel) {
+  return skel.map(([n, par, o]) => [n, par, WIDE_JOINTS.has(n) ? [o[0], o[1], o[2] * THICK.torso] : o]);
+}
+
+function restPositions(skel) {
+  const w = {};
+  for (const [n, par, o] of skel) {
+    const b = par ? w[par] : [0, 0, 0];
+    w[n] = [b[0] + o[0], b[1] + o[1], b[2] + o[2]];
+  }
+  return w;
+}
+
+// Thicken rest vertices: for each bone a vertex is weighted to, move it
+// with the bone's shift and scale its distance from the bone's segment.
+function thickenRest(rest, weights, skel) {
+  const old = restPositions(skel), neu = restPositions(thickSkeleton(skel));
+  const bones = skel.map(([n]) => {
+    const child = skel.find(([, par]) => par === n);
+    const a = old[n], b = child ? old[child[0]] : a;
+    const f = n === 'head' ? THICK.head : TORSO.has(n) ? THICK.torso : child ? THICK.limb : THICK.end;
+    const sh = [neu[n][0] - a[0], neu[n][1] - a[1], neu[n][2] - a[2]];
+    return { a, d: [b[0] - a[0], b[1] - a[1], b[2] - a[2]], f, sh };
+  });
+  return rest.map((p, i) => {
+    const out = [0, 0, 0];
+    let wsum = 0;
+    for (const [j, w] of weights[i]) {
+      const { a, d, f, sh } = bones[j];
+      const L2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+      const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / L2)) : 0;
+      for (let k = 0; k < 3; k++) {
+        const q = a[k] + d[k] * t;
+        out[k] += w * (q + (p[k] - q) * f + sh[k]);
+      }
+      wsum += w;
+    }
+    return wsum > 0 ? out.map(v => v / wsum) : p;
+  });
+}
+
 // Smooth-shaded body: normals welded over each rest vertex, colours kept per
 // face (crisp seams between clothes), skin and clothes in two groups.
-function bodyGeometry(body, scheme, pal) {
+function bodyGeometry(body, scheme, pal, skel) {
+  body = { ...body, rest: thickenRest(body.rest, body.weights, skel) };
   const order = [];
   body.tris.forEach((t, ti) => { if (SKIN_MATS.has(body.matNames[body.mats[ti]])) order.push(ti); });
   const nSkin = order.length;
@@ -131,7 +181,7 @@ export class Rig {
     const sIdx = scheme % body.schemes.length;
     const key = 'body:' + family + ':' + sIdx;
     let g = geoCache.get(key);
-    if (!g) { g = bodyGeometry(body, body.schemes[sIdx], pal); geoCache.set(key, g); }
+    if (!g) { g = bodyGeometry(body, body.schemes[sIdx], pal, data.skeleton); geoCache.set(key, g); }
 
     // Bones: a root (the pose's root transform) and the skeleton's joints.
     this.root = new THREE.Bone();
@@ -139,7 +189,7 @@ export class Rig {
     const bones = [this.root];
     this.joints = {};
     const restWorld = {};
-    for (const [name, parent, off] of data.skeleton) {
+    for (const [name, parent, off] of thickSkeleton(data.skeleton)) {
       const b = new THREE.Bone();
       b.matrixAutoUpdate = false;
       b.userData.off = off;
