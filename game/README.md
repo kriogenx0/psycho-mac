@@ -37,3 +37,16 @@ so map, character and prop changes reach both games:
 | `src/fx.js` | particles, blood and scorch decals, tracers, flashes, explosions |
 | `src/audio.js` | synthesised sound effects (Web Audio) |
 | `src/main.js` | boot, render loop, camera, input (mouse, keys, twin-stick touch), HUD |
+
+## Roadmap
+
+1. **Done:** Maple Court playable end to end (move, aim, three weapons,
+   12 hostiles with cover-seeking AI, pickups, barrels, win/lose, touch).
+2. **Content parity:** the rest of the classic weapons (rockets, flamethrower,
+   napalm, mines), civilians and the special enemies, more maps as `maps.py`
+   gains them, level select.
+3. **Feel:** first-person and chase cameras, real audio and music, better
+   death and fire effects, saves between levels.
+4. **Online co-op** on the new engine (reuse `server/relay.mjs`).
+5. **Switch over:** make the native edition the main game at `/`, keep the
+   classic one at a side address, then retire the WebAssembly build.
