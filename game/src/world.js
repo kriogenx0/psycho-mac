@@ -10,7 +10,7 @@
 
 import * as THREE from 'three';
 import { SZ, SH } from './consts.js';
-import { sceneMaterial, leafMaterial, surfaceUV, detailSet } from './materials.js';
+import { sceneMaterial, leafMaterial, surfaceUV, detailSet, addWorldPos, GRIME_FRAG } from './materials.js';
 
 const GLOW = new Set(['lamp']);
 
@@ -38,6 +38,11 @@ export class World {
     if (nrm) { nrm.anisotropy = 8; mat.normalMap = nrm; mat.normalScale.set(1.4, 1.4); }
     if (rgh) { rgh.anisotropy = 8; mat.roughnessMap = rgh; }
     const g = new THREE.PlaneGeometry(this.W, this.D).rotateX(-Math.PI / 2).translate(this.W / 2, 0, this.D / 2);
+    // Dirt and wear across the ground in big soft patches.
+    mat.onBeforeCompile = (sh) => {
+      addWorldPos(sh);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>' + GRIME_FRAG);
+    };
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true;
     this.group.add(m);
@@ -138,6 +143,12 @@ export class World {
       mesh.userData.front = meta.objects[oid] ? meta.objects[oid].front : 0;
       this.group.add(mesh);
       this.objects.push(mesh);
+      // Street lamp heads: where the lamp light comes from.
+      if (group === 'lamp' && byMat.has('lamp')) {
+        const c = new THREE.Vector3(); let k = 0;
+        for (const t of byMat.get('lamp')) for (let v = 0; v < 3; v++) { c.x += V[t * 9 + v * 3]; c.y += V[t * 9 + v * 3 + 1]; c.z += V[t * 9 + v * 3 + 2]; k++; }
+        (this.lamps || (this.lamps = [])).push(c.divideScalar(k));
+      }
       if (byMat.has('leaf')) this.addLeafCards(mesh, byMat.get('leaf').length, g, materials.indexOf(getMat('leaf')));
     }
   }

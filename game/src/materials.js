@@ -212,6 +212,31 @@ export function detailSet(name) {
 }
 
 // A material for scene triangles of one kind (base colour from vertex colours).
+// Grime: large soft patches of dirt and wear, and a darker band of splash and
+// damp up the first few feet of every wall, in world space so nothing repeats.
+export const GRIME_FRAG = `
+  {
+    vec3 gp = vWPos;
+    float gn = gNoise(gp.xz / 90.0 + gp.y / 160.0) * 0.6 + gNoise(gp.xz / 23.0 - gp.y / 31.0) * 0.4;
+    float foot = 1.0 - smoothstep(0.0, 14.0, gp.y);
+    float streak = gNoise(vec2(gp.x / 6.0 + gp.z / 6.0, gp.y / 60.0));
+    diffuseColor.rgb *= mix(1.0, 0.68 + 0.2 * gn, foot * 0.8);
+    diffuseColor.rgb *= 0.80 + 0.26 * gn - 0.08 * smoothstep(0.55, 0.9, streak) * step(4.0, gp.y);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.02, 0.97, 0.9), 0.5 * (1.0 - gn));
+  }`;
+const GNOISE = `
+  varying vec3 vWPos;
+  float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float gNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), f.x), f.y);
+  }`;
+export function addWorldPos(sh) {
+  sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+    '#include <begin_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  sh.fragmentShader = GNOISE + '\n' + sh.fragmentShader;
+}
+
 export function sceneMaterial(kind, extra = {}) {
   const s = SURFACE[kind] || { set: 'stucco' };
   const set = detailSet(s.set);
@@ -223,14 +248,16 @@ export function sceneMaterial(kind, extra = {}) {
     normalScale: new THREE.Vector2(1, 1),
   }, s.physical || {}, extra));
   // The colour texture is a multiplier stored at half scale: undo that.
+  const grime = !s.glow && !s.glass && !s.sign;
   m.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>',
-      '#ifdef USE_MAP\n diffuseColor.rgb *= texture2D( map, vMapUv ).rgb * 2.0;\n#endif');
+      '#ifdef USE_MAP\n diffuseColor.rgb *= texture2D( map, vMapUv ).rgb * 2.0;\n#endif' + (grime ? GRIME_FRAG : ''));
+    if (grime) addWorldPos(sh);
     // Glowing parts emit their own (vertex) colour: red tail lights stay red.
     if (s.glow) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n totalEmissiveRadiance *= vColor.rgb * 1.2;\n#endif');
   };
-  if (s.glow) m.customProgramCacheKey = () => 'glow';
+  m.customProgramCacheKey = () => (s.glow ? 'glow' : grime ? 'grime' : 'plain');
   m.userData.tile = set.tile * (s.tileMul || 1);
   if (s.glass) { m.envMapIntensity = 0.8; }
   if (s.glow) { m.emissive = new THREE.Color(0xffffff); m.emissiveIntensity = 2.0; }

@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { CHEST } from './consts.js';
-import { setupRenderer, setupSky, setupSun, aimSun, Post } from './look.js';
+import { setupRenderer, setupSky, setupSun, aimSun, Post, LampLights } from './look.js';
 import { World, loadImage } from './world.js';
 import { FX } from './fx.js';
 import { Game } from './game.js';
@@ -65,6 +65,7 @@ async function boot() {
   setupSky(renderer, scene);
   const sun = setupSun(scene);
   state.sun = sun;
+  state.lampLights = new LampLights(scene);
 
   bindInput();
   window.addEventListener('resize', resize);
@@ -304,7 +305,7 @@ function updateCamera(dt, input) {
   if (s > 0) state.camera.position.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s));
   state.camera.lookAt(camTarget);
   // Sun follows the action so the shadow map covers it.
-  aimSun(state.sun, camTarget);
+  aimSun(state.sun, camTarget); if (state.world) state.lampLights.update(camTarget, state.world.lamps);
   fadeOccluders(p);
 }
 
@@ -398,7 +399,7 @@ function loop(now) {
     camTarget.set(w.W / 2 + Math.cos(a) * 300, 0, w.D / 2 + Math.sin(a) * 260);
     state.camera.position.copy(camTarget).add(camOffset());
     state.camera.lookAt(camTarget);
-    aimSun(state.sun, camTarget);
+    aimSun(state.sun, camTarget); if (state.world) state.lampLights.update(camTarget, state.world.lamps);
   } else return;
   state.post.render(state.renderer, state.scene, state.camera);
   fpsN++; fpsT += dt;

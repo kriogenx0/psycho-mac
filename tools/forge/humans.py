@@ -201,6 +201,22 @@ def body_mesh(look):
                 R((0.07, 7.4, 0), (0.75 * w, 1.17 * w), W(spine=1)),
                 R((0.03, 8.0, 0), (0.64 * w, 1.0 * w), W(spine=1))], 10, "vest", power=2.8,
                cap0=False, cap1=False)
+    if look.get("jacket"):
+        # An open jacket: a shell just outside the torso from the hips to
+        # the shoulders, the shirt showing down the open front, a turned-up
+        # collar.  Its sleeves are the arms' sleeve and forearm colours.
+        def jacket_mat(i, a, c):
+            return "shirt" if (c[0] > 0.42 * w and abs(c[2]) < 0.30 * w and c[1] < 8.05) else "jacket"
+        m.loft([R((0.0, 4.55, 0), (0.66 * w, 1.04 * w), W(pelvis=1)),
+                R((0.0, 5.0, 0), (0.66 * w, 1.04 * w), W(pelvis=0.7, spine=0.3)),
+                R((0.0, 5.4, 0), (0.64 * w, 1.0 * w), W(pelvis=0.5, spine=0.5)),
+                R((0.04, 6.4, 0), (0.68 * w, 1.07 * w), W(spine=1)),
+                R((0.07, 7.4, 0), (0.76 * w, 1.19 * w), W(spine=1)),
+                R((0.03, 8.05, 0), (0.66 * w, 1.29 * w), W(spine=1)),
+                R((0.0, 8.42, 0), (0.46 * w, 0.82 * w), W(spine=1, neck=0.2))], 12, jacket_mat, power=2.6,
+               cap0=False, cap1=False)
+        m.loft([R((-0.02, 8.28, 0), (0.42, 0.52), W(spine=1)),
+                R((-0.04, 8.72, 0), (0.40, 0.47), W(spine=0.5, neck=0.5))], 10, "jacket", cap0=False, cap1=False)
     if look.get("backpack"):
         m.loft([R((-1.0, 5.9, 0), (0.36, 0.78), W(spine=1)),
                 R((-1.05, 6.9, 0), (0.42, 0.85), W(spine=1)),
@@ -270,7 +286,8 @@ def materials(look, scheme):
         "boxeyes": ("gray", 1),
         "hair": (pal.get("hair", "dirt"), pal.get("hair_shade", 3)),
         "shirt": (pal["shirt"], pal.get("shirt_shade", 8)),
-        "sleeve": (pal.get("sleeve", pal["shirt"]), pal.get("shirt_shade", 8) - 1),
+        "sleeve": (pal.get("sleeve", pal["shirt"]),
+                   pal["jacket_shade"] if "jacket_shade" in pal else pal.get("shirt_shade", 8) - 1),
         "forearm": (pal.get("forearm", pal.get("skin", "skin")), pal.get("forearm_shade", 9)),
         "pants": (pal["pants"], pal.get("pants_shade", 6)),
         "legs": (pal.get("skin", "skin"), 8),
@@ -280,6 +297,7 @@ def materials(look, scheme):
         "belt": ("gray", 3),
         "vest": (pal.get("vest", "olive"), 5),
         "pack": (pal.get("pack", "olive"), 6),
+        "jacket": (pal.get("jacket", "dirt"), pal.get("jacket_shade", 3)),
     }
     return mats
 
@@ -291,16 +309,17 @@ def S(**kw):
 # Families: every look is original.  Schemes are alternate colourings that
 # the engine picks with its texture scheme number.
 FAMILIES = {
-    # The player: long dark coat, bandana.
-    "main": {"hat": "bandana", "belt": True, "schemes": [
-        S(shirt="asphalt", shirt_shade=4, forearm="asphalt", forearm_shade=3, pants="asphalt", pants_shade=2, hat="blood", hat_shade=7),
-        S(shirt="blue", shirt_shade=5, forearm="blue", forearm_shade=4, pants="asphalt", pants_shade=3, hat="blue", hat_shade=10),
-        S(shirt="olive", shirt_shade=5, forearm="olive", forearm_shade=4, pants="dirt", pants_shade=3, hat="olive", hat_shade=9),
-        S(shirt="purple", shirt_shade=6, forearm="purple", forearm_shade=5, pants="asphalt", pants_shade=3, hat="glow", hat_shade=10),
-        S(shirt="teal", shirt_shade=5, forearm="teal", forearm_shade=4, pants="asphalt", pants_shade=3, hat="teal", hat_shade=10),
-        S(shirt="brick", shirt_shade=5, forearm="brick", forearm_shade=4, pants="dirt", pants_shade=2, hat="fire", hat_shade=9),
-        S(shirt="concrete", shirt_shade=9, forearm="concrete", forearm_shade=8, pants="asphalt", pants_shade=4, hat="gray", hat_shade=12),
-        S(shirt="sand", shirt_shade=7, forearm="sand", forearm_shade=6, pants="dirt", pants_shade=4, hat="dirt", hat_shade=6),
+    # The player: an open jacket over a shirt, bandana.
+    "main": {"hat": "bandana", "belt": True, "jacket": True, "schemes": [
+        S(shirt="concrete", shirt_shade=8, sleeve="dirt", jacket="dirt", jacket_shade=4, forearm="dirt", forearm_shade=4,
+          pants="blue", pants_shade=3, hat="blood", hat_shade=7),
+        S(shirt="gray", shirt_shade=6, sleeve="dirt", jacket="dirt", jacket_shade=4, forearm="dirt", forearm_shade=4, pants="asphalt", pants_shade=3, hat="blue", hat_shade=10),
+        S(shirt="sand", shirt_shade=8, sleeve="olive", jacket="olive", jacket_shade=4, forearm="olive", forearm_shade=4, pants="dirt", pants_shade=3, hat="olive", hat_shade=9),
+        S(shirt="asphalt", shirt_shade=3, sleeve="purple", jacket="purple", jacket_shade=4, forearm="purple", forearm_shade=4, pants="asphalt", pants_shade=3, hat="glow", hat_shade=10),
+        S(shirt="concrete", shirt_shade=9, sleeve="teal", jacket="teal", jacket_shade=3, forearm="teal", forearm_shade=3, pants="asphalt", pants_shade=3, hat="teal", hat_shade=10),
+        S(shirt="gray", shirt_shade=8, sleeve="brick", jacket="brick", jacket_shade=3, forearm="brick", forearm_shade=3, pants="dirt", pants_shade=2, hat="fire", hat_shade=9),
+        S(shirt="asphalt", shirt_shade=4, sleeve="concrete", jacket="concrete", jacket_shade=7, forearm="concrete", forearm_shade=7, pants="asphalt", pants_shade=4, hat="gray", hat_shade=12),
+        S(shirt="concrete", shirt_shade=9, sleeve="dirt", jacket="dirt", jacket_shade=3, forearm="dirt", forearm_shade=3, pants="dirt", pants_shade=4, hat="dirt", hat_shade=6),
     ]},
     "cop": {"hat": "cap", "belt": True, "schemes": [
         S(shirt="blue", shirt_shade=6, pants="blue", pants_shade=3, hat="blue", hat_shade=4),
