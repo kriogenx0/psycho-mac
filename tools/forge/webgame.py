@@ -86,7 +86,7 @@ def export_map(plan, out_dir):
 # -- characters ---------------------------------------------------------------
 
 def export_family(look):
-    mesh = humans.body_mesh(look)
+    mesh = humans.box_body_mesh(look)
     # Boxes: every 8 vertices + 12 triangles in Mesh.box order.
     boxes = []
     for b in range(len(mesh.verts) // 8):

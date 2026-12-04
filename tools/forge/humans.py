@@ -208,6 +208,57 @@ def body_mesh(look):
     return m.finish()
 
 
+def box_body_mesh(look):
+    """The first, box-per-bone body (still used by the /next/ export,
+    tools/forge/webgame.py, whose renderer poses boxes)."""
+    m = Mesh()
+    w = look.get("build", 1.0)           # width scale
+    # Torso and hips.
+    m.box("spine", (-0.72 * w, 0.0, -1.2 * w), (0.72 * w, 3.15, 1.2 * w), "shirt", taper=0.92)
+    m.box("pelvis", (-0.68 * w, -0.65, -1.02 * w), (0.68 * w, 0.35, 1.02 * w), "pants")
+    if look.get("belt"):
+        m.box("pelvis", (-0.72 * w, 0.2, -1.06 * w), (0.72 * w, 0.45, 1.06 * w), "belt")
+    if look.get("vest"):
+        m.box("spine", (-0.8 * w, 0.6, -1.25 * w), (0.8 * w, 2.9, 1.25 * w), "vest")
+    # Head and hair / hat.
+    m.box("head", (-0.72, 0.0, -0.62), (0.78, 1.55, 0.62), "skin")
+    m.box("head", (0.70, 0.75, -0.42), (0.80, 0.95, 0.42), "boxeyes")
+    hat = look.get("hat")
+    if hat == "cap":
+        m.box("head", (-0.78, 1.3, -0.68), (0.8, 1.75, 0.68), "hat")
+        m.box("head", (0.6, 1.3, -0.55), (1.35, 1.42, 0.55), "hat")
+    elif hat == "helmet":
+        m.box("head", (-0.85, 1.0, -0.74), (0.85, 1.85, 0.74), "hat")
+    elif hat == "hardhat":
+        m.box("head", (-0.95, 1.35, -0.85), (1.05, 1.5, 0.85), "hat")
+        m.box("head", (-0.75, 1.5, -0.65), (0.8, 1.95, 0.65), "hat")
+    elif hat == "bandana":
+        m.box("head", (-0.76, 1.2, -0.66), (0.8, 1.7, 0.66), "hat")
+    else:
+        hair = look.get("hair", "short")
+        if hair == "long":
+            m.box("head", (-0.8, 0.2, -0.7), (0.1, 1.75, 0.7), "hair")
+            m.box("head", (-0.76, 1.35, -0.66), (0.8, 1.72, 0.66), "hair")
+        elif hair == "bald":
+            pass
+        else:
+            m.box("head", (-0.76, 1.3, -0.66), (0.8, 1.68, 0.66), "hair")
+    # Arms.
+    for side in ("r", "l"):
+        m.box("shoulder_" + side, (-0.42, -2.0, -0.4), (0.42, 0.25, 0.4), "sleeve", taper=0.85)
+        m.box("elbow_" + side, (-0.34, -1.85, -0.33), (0.34, 0.0, 0.33), "forearm", taper=0.9)
+        m.box("hand_" + side, (-0.28, -0.6, -0.25), (0.3, 0.0, 0.25), "skin")
+    # Legs.
+    skirt = look.get("skirt")
+    for side in ("r", "l"):
+        m.box("hip_" + side, (-0.5, -2.3, -0.46), (0.5, 0.1, 0.46), "skirt" if skirt else "pants", taper=0.85)
+        m.box("knee_" + side, (-0.4, -2.2, -0.38), (0.4, 0.0, 0.38), "legs" if skirt else "pants", taper=0.9)
+        m.box("ankle_" + side, (-0.38, -0.4, -0.36), (1.05, 0.15, 0.36), "shoes")
+    if look.get("backpack"):
+        m.box("spine", (-1.45, 0.5, -0.9), (-0.72, 2.8, 0.9), "pack")
+    return m
+
+
 def materials(look, scheme):
     """Colour materials for a look and texture scheme number."""
     pal = look["schemes"][scheme % len(look["schemes"])]
@@ -216,6 +267,7 @@ def materials(look, scheme):
         "eyes": (pal.get("skin", "skin"), pal.get("skin_shade", 9) - 6),
         "mouth": (pal.get("skin", "skin"), pal.get("skin_shade", 9) - 3),
         "buckle": ("glow", 9),
+        "boxeyes": ("gray", 1),
         "hair": (pal.get("hair", "dirt"), pal.get("hair_shade", 3)),
         "shirt": (pal["shirt"], pal.get("shirt_shade", 8)),
         "sleeve": (pal.get("sleeve", pal["shirt"]), pal.get("shirt_shade", 8) - 1),
