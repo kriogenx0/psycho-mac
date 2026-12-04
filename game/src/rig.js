@@ -5,7 +5,7 @@
 // Weapons and pickups are the forge's box props.
 
 import * as THREE from 'three';
-import { UNIT } from './consts.js';
+import { UNIT, PERSON_SCALE } from './consts.js';
 import { sceneMaterial, surfaceUV } from './materials.js';
 
 const QUADS = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]];
@@ -160,7 +160,7 @@ export class Rig {
     this.mesh = mesh;
     this.group = new THREE.Group();
     this.group.add(mesh);
-    this.group.scale.setScalar(UNIT);
+    this.group.scale.setScalar(UNIT * PERSON_SCALE);
     this.setWeapon(weaponProp);
   }
 

@@ -7,10 +7,11 @@
 // (0 = +x / east, 90 = -z / north), time in ms of game time.
 
 import * as THREE from 'three';
-import { CHEST, UNIT } from './consts.js';
+import { CHEST, UNIT, PERSON_SCALE } from './consts.js';
 import { Rig, propMesh, WEAPON_PROP } from './rig.js';
 import { LogicTable, NavNet, A } from './logic.js';
 import { sfx } from './audio.js';
+import { Traffic } from './traffic.js';
 
 const D2R = Math.PI / 180;
 const mod360 = (a) => ((a % 360) + 360) % 360;
@@ -33,7 +34,7 @@ const SHOOT_INTERVAL = { CShotGunID: 2000, CDoubleBarrelID: 2000, CUziID: 100, C
 const GRAVITY = -(25 * 9.8);                     // reality.h, pixels/s^2
 const GRENADE = { vertVel: 30, horizVel: 200, fuse: 1500, drag: 300, minBounce: 40, bounce: -0.2 };
 const BLAST_RADIUS = 30;                          // CExplode::ms_sBlastRadius
-const HIT_R = 14;                                 // a person's collision sphere (on the ground plane)
+const HIT_R = 10;                                 // a person's collision sphere (on the ground plane)
 const ITEM = { 0: 'bullets', 1: 'grenades', 3: 'missiles', 5: 'shells', 8: 'health', 10: 'machinegun', 12: 'shotgun' };
 
 const tmpV = new THREE.Vector3();
@@ -734,6 +735,7 @@ export class Game {
     this.grenades = [];
     this.barrels = realm.barrels.map(([x, z]) => this.addBarrel(x, z));
     this.goalMet = false;
+    this.traffic = new Traffic(this, plan);
   }
 
   get player() { return this.dude; }
@@ -749,7 +751,7 @@ export class Game {
     const kind = ITEM[p.item] || 'bullets';
     const prop = { health: 'health', bullets: 'ammo', grenades: 'grenadeicon', shells: 'shotshells', missiles: 'missileicon', shotgun: 'shotgun', machinegun: 'machinegun' }[kind];
     const m = propMesh(this.data, prop, this.pal);
-    m.scale.setScalar(UNIT);
+    m.scale.setScalar(UNIT * PERSON_SCALE);
     m.position.set(p.x, 0, p.z);
     this.scene.add(m);
     return { x: p.x, z: p.z, kind, amount: p.amount, mesh: m };
@@ -757,7 +759,7 @@ export class Game {
 
   addBarrel(x, z) {
     const m = propMesh(this.data, 'barrel', this.pal);
-    m.scale.setScalar(UNIT);
+    m.scale.setScalar(UNIT * PERSON_SCALE);
     m.position.set(x, 0, z);
     this.scene.add(m);
     return { x, z, mesh: m, hp: 20, dead: false };
@@ -850,7 +852,7 @@ export class Game {
       hv = Math.min(400, range / (t + 0.35));
     }
     const m = propMesh(this.data, 'grenade', this.pal);
-    m.scale.setScalar(UNIT);
+    m.scale.setScalar(UNIT * PERSON_SCALE);
     this.scene.add(m);
     const hand = who.muzzle();
     this.grenades.push({ x: hand.x, y: Math.max(20, hand.y), z: hand.z, rot: who.rot, hv, vv: GRENADE.vertVel,
@@ -882,6 +884,7 @@ export class Game {
     if (input.finish && this.goalMet && !this.over) this.over = 'won';
     this.dude.update(dt, input);
     for (const p of this.people) p.update(dt);
+    this.traffic.update(dt);
     // Pickups (CPowerUp): walk over them.
     const d = this.dude;
     this.pickups = this.pickups.filter(k => {
@@ -942,6 +945,7 @@ export class Game {
   }
 
   dispose() {
+    this.traffic.dispose();
     this.dude.remove();
     this.people.forEach(p => p.remove());
     this.pickups.forEach(k => this.scene.remove(k.mesh));

@@ -24,6 +24,7 @@ export class World {
     this.group = new THREE.Group();
     scene.add(this.group);
     this.objects = [];   // meshes by scene object id
+    this.blockers = [];  // vehicles parked across the road
     this.assets = assets;
     this.buildGround(assets.ground, assets.groundN, assets.groundR);
     this.buildScene(assets.sceneBuf, plan.scene);
@@ -141,6 +142,39 @@ export class World {
     }
   }
 
+  // Vehicles that drive in (police, ambulance): built like the level scene,
+  // each centred on its own origin, front to +x, wheels on y = 0.
+  buildVehicles(buf, meta) {
+    const keepG = this.group, keepO = this.objects;
+    this.group = new THREE.Group(); this.objects = [];
+    this.buildScene(buf, meta);
+    const cars = this.objects.filter(m => m.userData.group === 'car');
+    this.group = keepG; this.objects = keepO;
+    const out = {};
+    cars.forEach((m, i) => {
+      const g = m.geometry;
+      g.computeBoundingBox();
+      const b = g.boundingBox, c = new THREE.Vector3();
+      b.getCenter(c);
+      g.translate(-c.x, -b.min.y, -c.z);
+      g.computeBoundingBox();
+      m.userData.half = [(b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2];
+      out[meta.kinds[i]] = m;
+    });
+    return out;
+  }
+
+  // Moving obstacles (vehicles): oriented boxes {x, z, rot (deg), hx, hz, h}.
+  blockedAt(x, z, y = 0) {
+    for (const b of this.blockers) {
+      if (y > b.h) continue;
+      const a = b.rot * Math.PI / 180, dx = x - b.x, dz = z - b.z;
+      const u = dx * Math.cos(a) - dz * Math.sin(a), v = dx * Math.sin(a) + dz * Math.cos(a);
+      if (Math.abs(u) < b.hx && Math.abs(v) < b.hz) return true;
+    }
+    return false;
+  }
+
   // Foliage: cover leafy shapes with many small alpha-cut leaf cards, and
   // darken the shape underneath so it reads as the shade inside the crown.
   addLeafCards(mesh, nTris, g, mi) {
@@ -242,14 +276,14 @@ export class World {
   clearDistance(x0, y0, z0, rotDeg, range, crawl = 3) {
     const a = rotDeg * Math.PI / 180, dx = Math.cos(a), dz = -Math.sin(a);
     for (let s = crawl; s <= range; s += crawl) {
-      if (this.heightAt(x0 + dx * s, z0 + dz * s) > y0) return s - crawl;
+      if (this.heightAt(x0 + dx * s, z0 + dz * s) > y0 || (this.blockers.length && this.blockedAt(x0 + dx * s, z0 + dz * s, y0))) return s - crawl;
     }
     return range;
   }
 
   // A person can stand at (x, z): walkable and not above its step-up.
   canStand(x, z, y = 0, stepUp = 10) {
-    return this.walkable(x, z) && this.heightAt(x, z) <= y + stepUp;
+    return this.walkable(x, z) && this.heightAt(x, z) <= y + stepUp && !(this.blockers.length && this.blockedAt(x, z, y));
   }
 }
 

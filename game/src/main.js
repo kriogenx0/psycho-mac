@@ -11,7 +11,7 @@ import { setPalette } from './rig.js';
 const WEAPON_ORDER = ['machinegun', 'shotgun', 'grenade'];
 const WEAPON_LABEL = { machinegun: 'Machine gun', shotgun: 'Shotgun', grenade: 'Grenades' };
 const SUN = new THREE.Vector3(-0.62, 0.72, 0.30).normalize();   // tools/forge/scene.py SUN
-const VIEW_H = 480;   // world units of screen height, as the classic 480-line view
+const VIEW_H = 400;   // world units of screen height, as the classic 480-line view
 import { unlockAudio, setMuted, isMuted } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
@@ -44,7 +44,8 @@ async function boot() {
     opt(plan.ground_normal), opt(plan.ground_rough),
     ...(plan.scene.signs || []).map(opt),
   ]);
-  state.assets = { ground, sceneBuf, terrain, groundN, groundR, signs };
+  const vehBuf = data.vehicles ? await fetch('data/' + data.vehicles.file).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : null;
+  state.assets = { ground, sceneBuf, terrain, groundN, groundR, signs, vehBuf };
   $('#level-name').textContent = plan.title;
   $('#level-brief').textContent = plan.briefing;
 
@@ -99,6 +100,7 @@ function buildLevel() {
   state.faded = [];
   const plan = state.data.maps[0];
   state.world = new World(state.scene, state.data, plan, state.assets);
+  state.world.vehicles = state.assets.vehBuf ? state.world.buildVehicles(state.assets.vehBuf, state.data.vehicles) : {};
   state.fx = new FX(state.scene);
   resize();
 }

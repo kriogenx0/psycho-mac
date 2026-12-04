@@ -495,8 +495,11 @@ def build_car(sc, car, seed):
     a glass greenhouse, wheels, bumpers and lights.  Triangles use normal
     kind 5 (welded smooth normals)."""
     x, y = car["pos"]
-    w, d = car.get("size", (70, 34))
-    col = CAR_COLOURS.get(car.get("ramp", "blue"), (0.3, 0.3, 0.35))
+    kind = car.get("kind", "sedan")   # sedan, pickup, van, police, ambulance
+    boxy = kind in ("van", "ambulance")
+    w, d = car.get("size", {"van": (84, 36), "ambulance": (88, 38), "pickup": (78, 36)}.get(kind, (70, 34)))
+    col = {"police": (0.05, 0.05, 0.06), "ambulance": (0.92, 0.92, 0.90)}.get(
+        kind, CAR_COLOURS.get(car.get("ramp", "blue"), (0.3, 0.3, 0.35)))
     rnd = random.Random(seed)
     sc.begin("car", y)
     X0, X1 = RX(x) + 1, RX(x + w) - 1
@@ -508,13 +511,21 @@ def build_car(sc, car, seed):
     def fx(t):
         return X0 + t * L if face > 0 else X1 - t * L
     yb = 4.2                            # body underside
-    roof = 23.0 + rnd.uniform(-0.6, 0.6)
+    roof = (34.0 if boxy else 24.0 if kind == "pickup" else 23.0) + rnd.uniform(-0.6, 0.6)
+    glass_t = {"van": (0.62, 0.94), "ambulance": (0.78, 0.94), "pickup": (0.45, 0.77)}.get(kind, (0.14, 0.79))
 
     def belt(t):                        # waist line: hood dips at the nose
+        if boxy:
+            return 14.0 - 2.0 * _sstep(0.90, 1.0, t) ** 1.5 - 1.2 * _sstep(0.06, 0.0, t)
         return 13.2 - 2.6 * _sstep(0.80, 1.0, t) ** 1.5 - 1.6 * _sstep(0.12, 0.0, t) + 0.3 * t
 
     def top(t):                         # roof line with screens
-        up = _sstep(0.12, 0.36, t) * _sstep(0.80, 0.60, t)
+        if boxy:
+            up = _sstep(0.0, 0.04, t) * _sstep(0.96, 0.84, t)
+        elif kind == "pickup":
+            up = _sstep(0.44, 0.50, t) * _sstep(0.80, 0.68, t)
+        else:
+            up = _sstep(0.12, 0.36, t) * _sstep(0.80, 0.60, t)
         return belt(t) + (roof - belt(t)) * up
 
     def endk(t):                        # rounding of the ends (plan view)
@@ -546,10 +557,15 @@ def build_car(sc, car, seed):
             tc = sum(p[3] for p in q) / 4
             Yc = sum(p[4] for p in q) / 4
             bt, tp = q[0][5], q[0][6]
-            glassy = tp - bt > 3 and bt + 0.7 < Yc < tp - 1.0 and 0.14 < tc < 0.79
+            glassy = tp - bt > 3 and bt + 0.7 < Yc < tp - 1.0 and glass_t[0] < tc < glass_t[1]
             # Thin pillars between the side windows.
             mid_pillar = abs(tc - 0.49) < 0.012 and abs(grid[i][k][2] - Zm) > half * 0.4
-            m, cc = ("glass", (0.06, 0.08, 0.10)) if glassy and not mid_pillar else ("carpaint", paint)
+            body = paint
+            if kind == "police" and 0.26 < tc < 0.74 and Yc < bt - 0.5:
+                body = (0.92, 0.92, 0.90)                 # white doors
+            elif kind == "ambulance" and 9.0 < Yc < 11.5:
+                body = (0.75, 0.08, 0.06)                 # red stripe
+            m, cc = ("glass", (0.06, 0.08, 0.10)) if glassy and not mid_pillar else ("carpaint", body)
             P = [(p[0], p[1], p[2]) for p in q]
             sc.tri(P[0], P[1], P[2], m, cc, 5)
             sc.tri(P[0], P[2], P[3], m, cc, 5)
@@ -569,6 +585,13 @@ def build_car(sc, car, seed):
                         (False, True), cap_mat=("rubber", (0.06, 0.06, 0.065)))
             sc.cylinder((fx(t), 6.4, zs + 2.6), (0, 0, 1), 3.6, 0.35, "metal", (0.60, 0.61, 0.63), 16,
                         (False, True))
+    # Emergency light bar on the roof: red and blue.
+    if kind in ("police", "ambulance"):
+        tb = 0.5 if kind == "police" else 0.86
+        bx, by = fx(tb), top(tb)
+        sc.box(bx - 2.5, bx + 2.5, by, by + 1.2, Zm - half * 0.7, Zm + half * 0.7, "metal", (0.15, 0.15, 0.16), "tsewn")
+        sc.box(bx - 2.2, bx + 2.2, by + 1.2, by + 3.4, Zm, Zm + half * 0.65, "lamp", (0.95, 0.10, 0.08), "tsewn")
+        sc.box(bx - 2.2, bx + 2.2, by + 1.2, by + 3.4, Zm - half * 0.65, Zm, "lamp", (0.10, 0.25, 1.0), "tsewn")
     # Lights.
     for zz in (Zm + half * 0.62, Zm - half * 0.62):
         sc.ellipsoid((fx(0.985), belt(0.985) - 2.4, zz), (1.0, 1.0, 2.2), "lamp", (1.0, 0.96, 0.85), 8, 4)
@@ -682,6 +705,20 @@ def build_clutter(sc, p, c_attr):
         sc.box(RX(x0) - 0.6, RX(x1) + 0.6, RY(h), RY(h) + 1.6, RZ(y0) - 0.6, RZ(y1) + 0.6,
                "concrete", (0.66, 0.65, 0.62), "tsewn")
         c_attr(x0, y0, x1, y1, h)
+        return
+    if kind == "ridge":
+        # A rubble ridge: boulders along a curve, impassable.
+        import winding
+        C = winding.curve(p["points"], step=p.get("r", 10) * 0.9)
+        rr = p.get("r", 10)
+        rock = (0.34, 0.31, 0.27)
+        for k, (x, y) in enumerate(C):
+            sc.begin("prop", y + rr * 0.5)
+            r = rr * rnd.uniform(0.7, 1.25)
+            sc.ellipsoid((RX(x) + rnd.uniform(-3, 3), r * 0.35, RZ(y) + rnd.uniform(-3, 3)),
+                         (r, r * rnd.uniform(0.7, 1.1), r * 0.9), "concrete",
+                         tuple(c * rnd.uniform(0.85, 1.1) for c in rock), 8, 5, jitter=0.18, flat_bottom=0)
+            c_attr(x - r * 0.8, y - r * 0.6, x + r * 0.8, y + r * 0.6, int(r * 0.9))
         return
     if kind == "barrier":
         x0, y0, x1, y1 = p["rect"]
@@ -853,6 +890,10 @@ def _paint_band(plan, K, seed, MAT, out, r0, W2):
             cx = (x0 + x1) / 2
             m = (np.abs(gx - cx) < 1.2) & (gy >= y0) & (gy < y1) & (((gy - y0) % 40) < 22) & (MAT == 1)
         paint(m, (0.88, 0.74, 0.25))
+    if plan.get("winding"):
+        import winding
+        _, _, dash = winding.masks(plan, gx, gy)
+        paint(dash & (MAT == 1), (0.88, 0.74, 0.25))
     for cw in plan.get("crosswalks", []):
         x0, y0, x1, y1 = cw["rect"]
         inside = (gx >= x0) & (gx < x1) & (gy >= y0) & (gy < y1)
@@ -901,6 +942,15 @@ def paint_ground(plan, K):
         rect(r["rect"], 2)
     for r in plan.get("walks", []):
         rect(r["rect"], 2)
+    if plan.get("winding"):
+        import winding
+        for r0 in range(0, H2, 256):
+            yy, xx = np.mgrid[r0:min(H2, r0 + 256), 0:W2].astype(np.float32)
+            w_, r_, _ = winding.masks(plan, (xx + 0.5) / K, (yy + 0.5) / K)
+            band = MAT[r0:r0 + w_.shape[0]]
+            band[winding.dirt(plan, (xx + 0.5) / K, (yy + 0.5) / K) & (band == 0)] = 4
+            band[w_ & ~r_ & (band != 1)] = 2
+            band[r_] = 1
     # Curbs: walks next to a road get a lit edge; the gutter is dark.
     road = (MAT == 1) | (MAT == 3)
     walk = (MAT == 2) | (MAT == 6)

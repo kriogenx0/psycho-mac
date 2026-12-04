@@ -234,6 +234,22 @@ def export_scene(plan, out_dir):
             "signs": signs}
 
 
+VEHICLE_KINDS = ["police", "ambulance"]
+
+
+def export_vehicles(out_dir):
+    """The vehicles that drive in during a fight, each built alone by
+    scene.build_car, as a small scene file (same format as a map's)."""
+    cars = []
+    for i, k in enumerate(VEHICLE_KINDS):
+        cars.append({"pos": (20 + i * 120, 70), "kind": k, "face": 1,
+                     "size": {"ambulance": (88, 38)}.get(k, (70, 34))})
+    plan = {"name": "vehicles", "size": (40 + 120 * len(cars), 110), "seed": 5, "cars": cars}
+    meta = export_scene(plan, out_dir)
+    meta["kinds"] = VEHICLE_KINDS
+    return meta
+
+
 def export_hd_ground(plan, out_dir, K=2):
     """Unlit ground maps at 2x: colour, normal (relief) and roughness."""
     import scene as S
@@ -343,8 +359,12 @@ def main():
     game["logic"] = realms.LOGIC
     game["roster"] = realms.PERSON
     game["items"] = realms.ITEM
+    game["vehicles"] = export_vehicles(out)
     for plan, m in zip(maps.MAPS, game["maps"]):
         m["scene"] = export_scene(plan, out)
+        import winding
+        m["road_curves"] = [[[round(float(x), 1), round(float(y), 1)] for x, y in winding.curve(r["points"], 8)]
+                            for r in plan.get("winding", []) if r.get("surface") != "dirt"]
         m["hd_ground"], m["ground_normal"], m["ground_rough"] = export_hd_ground(plan, out)
         if args.tmp:
             m["realm"] = parse_realm(os.path.join(args.tmp, "realms", plan["name"] + ".txt"), ids)

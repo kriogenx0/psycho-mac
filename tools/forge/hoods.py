@@ -138,6 +138,19 @@ def paint_road(c, r):
             c.bg[y:y + 20, cx - 1:cx + 2] = P("glow", 12)
 
 
+def paint_winding(c, plan):
+    """Curving roads (winding.py): sidewalk bands, asphalt, centre dashes."""
+    import winding
+    if not plan.get("winding"):
+        return
+    dirt = winding.dirt(plan, c.xx.astype(np.float32), c.yy.astype(np.float32))
+    c.fill(dirt, "dirt", 7, var=1.2, noise=c.noise(8, 2))
+    walk, road, dash = winding.masks(plan, c.xx.astype(np.float32), c.yy.astype(np.float32))
+    c.fill(walk & ~road, "concrete", 11, var=0.6, noise=c.noise(30, 2))
+    c.fill(road, "asphalt", 5, var=0.8, noise=c.noise(12, 2))
+    c.bg[dash] = P("glow", 12)
+
+
 def paint_sidewalk(c, s):
     x0, y0, x1, y1 = s["rect"]
     paint_paved(c, x0, y0, x1, y1, "concrete", 11, var=0.6, scale=30)
@@ -431,6 +444,7 @@ def build_hood(out, plan):
         paint_road(c, r)
     for s in plan.get("sidewalks", []):
         paint_sidewalk(c, s)
+    paint_winding(c, plan)
     # Pixels of things the 3D view builds as real shapes (trees, lamp
     # posts): its ground picture leaves them out, so they aren't painted
     # flat on the ground under the shapes as well.
