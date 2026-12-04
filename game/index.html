@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%23c8102e%22/%3E%3Ctext x=%228%22 y=%2212.5%22 font-size=%2212%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22sans-serif%22 font-weight=%22900%22%3EP%3C/text%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Psycho: native edition (preview)</title>
+<style>
+  :root { --bg:#0b0b0c; --panel:rgba(18,18,20,.86); --fg:#e8e6e3; --muted:#a29e97; --accent:#c8102e; --line:#2f2f34; --ok:#5fbf6a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden;
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; }
+  #view { position: fixed; inset: 0; cursor: crosshair; touch-action: none; }
+  #view canvas { display: block; }
+  [hidden] { display: none !important; }
+  .screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px;
+    background: radial-gradient(ellipse at center, rgba(20,8,10,.35), rgba(0,0,0,.75)); z-index: 10; }
+  .card { width: min(520px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.5); text-align: center; }
+  h1 { margin: 0; font-size: clamp(44px, 12vw, 76px); letter-spacing: .14em; font-weight: 900; color: var(--accent);
+    text-shadow: 0 2px 0 #3a0008, 0 0 30px rgba(200,16,46,.35); }
+  .tag { color: var(--muted); margin: 4px 0 22px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+  .level { text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 20px; background: rgba(255,255,255,.03); }
+  .level b { display: block; font-size: 18px; margin-bottom: 4px; }
+  .level span { color: var(--muted); }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 12px 22px; cursor: pointer; min-width: 160px;
+    background: var(--accent); color: #fff; margin: 4px; }
+  button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .help { margin-top: 20px; color: var(--muted); font-size: 13px; text-align: left; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; }
+  .help kbd { font: 12px ui-monospace, monospace; background: #222; border: 1px solid #3a3a3a; border-radius: 4px; padding: 1px 6px; color: var(--fg); white-space: nowrap; }
+  .foot { margin-top: 18px; font-size: 13px; }
+  .foot a { color: var(--muted); }
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+
+  /* HUD */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; font-weight: 600; }
+  .hud-box { position: absolute; background: rgba(10,10,12,.62); border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 8px 12px;
+    backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  #hp { left: max(12px, env(safe-area-inset-left)); top: 12px; width: 220px; }
+  #hp .bar { height: 10px; background: #2a2a2e; border-radius: 6px; overflow: hidden; margin-top: 5px; }
+  #hp-fill { height: 100%; background: linear-gradient(90deg, #8f0b20, var(--accent)); transition: width .15s; }
+  #hp-fill.low { animation: pulse .6s infinite alternate; }
+  @keyframes pulse { to { opacity: .45; } }
+  .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+  #score { right: max(12px, env(safe-area-inset-right)); top: 12px; text-align: right; display: flex; gap: 16px; }
+  #score div b { display: block; font-size: 22px; line-height: 1.1; }
+  #weapons { right: max(12px, env(safe-area-inset-right)); bottom: 12px; min-width: 200px; }
+  #weapons .w { display: flex; gap: 8px; align-items: center; opacity: .55; padding: 2px 0; }
+  #weapons .w.on { opacity: 1; color: #fff; }
+  #weapons .w.empty { opacity: .3; }
+  #weapons .w b { font-size: 11px; background: #333; border-radius: 4px; padding: 0 5px; }
+  #weapons .w span { margin-left: auto; font-variant-numeric: tabular-nums; }
+  #msgs { position: absolute; left: 0; right: 0; top: 18%; text-align: center; font-size: 20px; text-shadow: 0 2px 6px #000; }
+  #msgs div { animation: msg 2.5s forwards; }
+  @keyframes msg { 0% { opacity: 0; transform: translateY(6px); } 10% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
+  #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 4;
+    background: radial-gradient(ellipse at center, transparent 45%, rgba(170,0,0,.85)); }
+  #pause-btn { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); pointer-events: auto; min-width: 0; padding: 6px 14px;
+    background: rgba(10,10,12,.6); border: 1px solid rgba(255,255,255,.1); font-size: 13px; }
+  .over-stats { display: flex; justify-content: center; gap: 22px; margin: 16px 0 22px; color: var(--muted); }
+  .over-stats b { display: block; font-size: 24px; color: var(--fg); }
+  #over.won h2 { color: var(--ok); }
+  #over.dead h2 { color: var(--accent); }
+  h2 { font-size: 34px; margin: 0; letter-spacing: .04em; }
+
+  /* Touch */
+  .stick { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25);
+    background: rgba(255,255,255,.06); pointer-events: none; z-index: 6; }
+  .stick i { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.35); }
+  #stick-aim { border-color: rgba(200,16,46,.6); }
+  .tbtn { display: none; position: fixed; z-index: 6; width: 58px; height: 58px; min-width: 0; padding: 0; border-radius: 50%;
+    background: rgba(10,10,12,.6); border: 1px solid rgba(255,255,255,.2); font-size: 12px; }
+  body.touch .tbtn { display: block; }
+  #t-nade { right: max(16px, env(safe-area-inset-right)); bottom: 150px; }
+  #t-weapon { right: max(84px, env(safe-area-inset-right)); bottom: 150px; }
+  body.touch .help { display: none; }
+  @media (max-width: 600px), (max-height: 500px) {
+    #hp { width: 150px; } #weapons { min-width: 160px; font-size: 13px; } #score div b { font-size: 18px; }
+    .card { padding: 20px; }
+  }
+  @media (max-height: 500px) {
+    .help { display: none; } h1 { font-size: 40px; } .tag { margin-bottom: 12px; } .level { margin-bottom: 12px; padding: 10px 14px; }
+    .card { padding: 16px 20px; } .foot { margin-top: 10px; }
+  }
+  @media (pointer: coarse) { .help { display: none; } }
+</style>
+<script type="importmap">{ "imports": { "three": "../three.module.min.js" } }</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="hurt"></div>
+<div id="loading">Loading…</div>
+
+<div id="title" class="screen" hidden>
+  <div class="card">
+    <h1>PSYCHO</h1>
+    <div class="tag">Native web edition · preview</div>
+    <div class="level"><b id="level-name"></b><span id="level-brief"></span></div>
+    <button id="play">Play</button>
+    <div class="help">
+      <kbd>W A S D</kbd><span>Move (Shift to walk)</span>
+      <kbd>Mouse</kbd><span>Aim, left click to fire</span>
+      <kbd>Right click / G</kbd><span>Throw a grenade</span>
+      <kbd>1 2 3 / Q</kbd><span>Switch weapon</span>
+      <kbd>Wheel</kbd><span>Zoom</span>
+      <kbd>Esc</kbd><span>Pause</span>
+    </div>
+    <div class="foot"><a href="../">Play the classic version</a></div>
+  </div>
+</div>
+
+<div id="pause" class="screen" hidden>
+  <div class="card">
+    <h2>Paused</h2>
+    <div style="margin-top:18px">
+      <button id="resume">Resume</button><br>
+      <button id="restart" class="ghost">Restart level</button><br>
+      <button id="mute" class="ghost">Sound: on</button><br>
+      <button id="quit" class="ghost">Quit to title</button>
+    </div>
+  </div>
+</div>
+
+<div id="over" class="screen" hidden>
+  <div class="card">
+    <h2 id="over-title"></h2>
+    <div id="over-stats" class="over-stats"></div>
+    <button id="again">Play again</button>
+    <button id="over-quit" class="ghost">Title</button>
+  </div>
+</div>
+
+<div id="hud" hidden>
+  <div id="hp" class="hud-box"><span class="lbl">Health</span> <span id="hp-num" style="float:right"></span><div class="bar"><div id="hp-fill"></div></div></div>
+  <div id="score" class="hud-box">
+    <div><span class="lbl">Hostiles</span><b id="hostiles">0</b></div>
+    <div><span class="lbl">Kills</span><b id="kills">0</b></div>
+  </div>
+  <div id="weapons" class="hud-box"></div>
+  <div id="msgs"></div>
+  <button id="pause-btn">II</button>
+</div>
+<div id="stick-move" class="stick" hidden><i></i></div>
+<div id="stick-aim" class="stick" hidden><i></i></div>
+<button id="t-nade" class="tbtn">Nade</button>
+<button id="t-weapon" class="tbtn">Gun</button>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

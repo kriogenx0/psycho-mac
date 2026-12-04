@@ -10,6 +10,7 @@ WORKDIR /src
 COPY . .
 RUN make forge -j"$(nproc)" \
  && python3 tools/forge/build.py --out /data \
+ && python3 tools/forge/webgame.py --out /next-data \
  && mkdir -p /out \
  && tar -czf /out/psycho-original.tar.gz -C /data . \
  && SIZE=$(wc -c < /out/psycho-original.tar.gz | tr -d ' ') \
@@ -35,4 +36,7 @@ COPY web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY web/entrypoint.d/ /docker-entrypoint.d/
 COPY --from=build /out/ /usr/share/nginx/html/
 COPY --from=forge /out/ /usr/share/nginx/html/data/
+# Native 3D edition (game/, plain ES modules + three.js) at /next/.
+COPY game/ /usr/share/nginx/html/next/
+COPY --from=forge /next-data/ /usr/share/nginx/html/next/data/
 EXPOSE 80
