@@ -463,15 +463,9 @@ def build_hood(out, plan):
     for _, fn, item in sorted(items, key=lambda i: i[0]):
         track(fn, item, fn is paint_tree)
 
-    # The background shows the occluders too; the layer redraws them over
-    # characters who walk behind.
-    bg = c.bg.copy()
-    bg[c.layer > 0] = c.layer[c.layer > 0]
-    bg[bg == 0] = 1
-    save_p(bg, out.path(base + ".bmp"))
-    layer_path = out.tmppath("hoods/%s00o.bmp" % name)
-    save_p(c.layer, layer_path)
-    forge("spry", out.path(base + "00o.say"), layer_path)
+    # The art itself: a lit 3D render of the plan (scene.py) at 2x, reduced
+    # to the palette for the engine; the full colour image is the HD art.
+    render_hood_art(out, plan, c, name, base, standing)
 
     raw = out.tmppath("hoods/%s.mp1.raw" % name)
     write_u16_raw(raw, c.terrain.flatten().tolist())
@@ -481,12 +475,6 @@ def build_hood(out, plan):
     forge("grid", out.path(base + ".mp2"), raw, W, H, 16)
 
     write_scene_3d(out.path(base + ".3d.json"), plan)
-    ground = bg.copy()
-    ground[standing] = c.bg[standing]
-    ground[ground == 0] = 1
-    with open(out.path(base + ".3d.ground"), "wb") as f:
-        f.write(ground.astype(np.uint8).tobytes())
-
     write_xray_mask(out.path(base + ".xraymask.bmp"))
     forge("malpha", out.path(base + ".transparency.multialpha"), out.path(base + ".bmp"))
     write_light_tables(out, base)
@@ -496,6 +484,79 @@ def build_hood(out, plan):
     prev = Image.open(out.path(base + ".bmp")).convert("RGB")
     prev.thumbnail((640, 640))
     prev.save(out.tmppath("preview/%s.png" % name))
+
+
+HD_SCALE = 2
+
+
+def render_hood_art(out, plan, c, name, base, standing):
+    import gzip
+    import hashlib
+    import scene
+
+    W, H = plan["size"]
+    K = HD_SCALE
+
+    def attr(x0, y0, x1, y1, hgt):
+        c.set_terrain(c.rect_mask(x0, y0, x1, y1), hgt, walkable=False)
+        c.layers[c.rect_mask(x0, y0 - hgt, x1, y1)] |= 0x0001
+
+    sc = scene.build_scene(plan, attr)
+    ground, _ = scene.paint_ground(plan, K)
+    rgb, oid = scene.render(sc, plan, K, ground=ground)
+    idx = scene.to_palette(scene.downsample(rgb, K))
+    groups = np.array([o["group"] for o in sc.objects] + ["none"])
+    fronts = np.array([o["front"] for o in sc.objects] + [0], np.float32)
+    # Occluders at 1x: a pixel belongs to an object when most of it does.
+    o1 = oid[::K, ::K].copy()
+    cover = (oid >= 0).reshape(H, K, W, K).sum((1, 3))
+    o1[cover * 2 < K * K] = -1
+    occl = (o1 >= 0) & (groups[o1] != "border")
+    c.layer[:] = 0
+    c.layer[occl] = idx[occl]
+    # Someone standing north of an object's front, where it is drawn, is
+    # behind it.
+    behind = occl & (c.yy < fronts[o1])
+    c.layers[behind] |= 0x0001
+    bg = idx.copy()
+    bg[bg == 0] = 1
+    save_p(bg, out.path(base + ".bmp"))
+    layer_path = out.tmppath("hoods/%s00o.bmp" % name)
+    save_p(c.layer, layer_path)
+    forge("spry", out.path(base + "00o.say"), layer_path)
+
+    # The 3D view builds trees and lamp posts itself: its ground picture is
+    # the same scene without them.
+    g1, _ = scene.paint_ground(plan, 1)
+    rgb1, _ = scene.render(sc, plan, 1, exclude=("tree", "lamp"), ground=g1)
+    ground_idx = scene.to_palette(rgb1)
+    with open(out.path(base + ".3d.ground"), "wb") as f:
+        f.write(ground_idx.astype(np.uint8).tobytes())
+
+    # HD art for the browser (web/psycho-hd.js): data/hd/, outside the pack.
+    hd_dir = os.path.join(out.root, "hd")
+    os.makedirs(hd_dir, exist_ok=True)
+    im = Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8), "RGB")
+    im.save(os.path.join(hd_dir, name + ".webp"), "WEBP", quality=88, method=5)
+    with gzip.open(os.path.join(hd_dir, name + ".idx.gz"), "wb", 9) as f:
+        f.write(bg.tobytes())
+    man_path = os.path.join(hd_dir, "manifest.json")
+    man = {"levels": {}}
+    if os.path.exists(man_path):
+        with open(man_path) as f:
+            man = json.load(f)
+    man["levels"][name] = {"w": W, "h": H, "scale": K, "pal": palette.flat()}
+    hsh = hashlib.sha256()
+    for lv in sorted(man["levels"]):
+        for ext in (".webp", ".idx.gz"):
+            p = os.path.join(hd_dir, lv + ext)
+            if os.path.exists(p):
+                with open(p, "rb") as f:
+                    hsh.update(f.read())
+    man["version"] = hsh.hexdigest()[:16]
+    man["model"] = "Psycho forge: 3D scene render at %dx" % K
+    with open(man_path, "w") as f:
+        json.dump(man, f, separators=(",", ":"))
 
 
 def write_scene_3d(path, plan):

@@ -11,6 +11,7 @@ COPY . .
 RUN make forge -j"$(nproc)" \
  && python3 tools/forge/build.py --out /data \
  && mkdir -p /out \
+ && mv /data/hd /out/hd \
  && tar -czf /out/psycho-original.tar.gz -C /data . \
  && SIZE=$(wc -c < /out/psycho-original.tar.gz | tr -d ' ') \
  && SUM=$(sha256sum /out/psycho-original.tar.gz | cut -c1-16) \

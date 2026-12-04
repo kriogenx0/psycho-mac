@@ -1,0 +1,1088 @@
+"""Pre-rendered level art: Psycho's neighbourhoods as lit 3D scenes.
+
+The engine shows a level as one painted background seen from the south at
+45 degrees, plus a layer of the same pixels that is drawn over people who
+walk behind things.  Instead of painting flat shapes, this module builds each
+level's buildings, roofs, trees, hedges, fences, cars and street furniture as
+3D geometry, rasterises it in that exact projection and lights it per pixel:
+a low sun from the west with soft shadow-mapped shadows, sky light, contact
+shadows where things meet the ground and procedural materials (siding,
+brick, shingles, leaves, asphalt, concrete, grass...).
+
+It renders at 2x the background's size.  That full-colour image is the
+level's HD art (data/hd/, drawn by web/psycho-hd.js); a half-size copy
+reduced to the master palette is the 8-bit background the engine itself
+uses, so both always match.
+
+Coordinates.  The plans in maps.py are in background pixels: x to the right,
+gy down the screen on the ground.  The scene uses real units: X = x,
+Z = gy * sqrt(2) (south), Y = height * sqrt(2) (up), so that a point is drawn
+at screen (X, (Z - Y) / sqrt(2)): one screen pixel of wall per pixel of the
+plan's "height", exactly the old painting convention.  Depth towards the
+viewer is (Z + Y) / sqrt(2).
+"""
+
+import math
+import os
+import random
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+import palette
+from raster import Target
+
+R2 = math.sqrt(2.0)
+
+
+def norm(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+SUN = norm([-0.62, 0.72, 0.30])      # towards the sun: west, up, a little south
+VIEW = norm([0.0, 1.0, 1.0])         # towards the viewer
+HALF = norm(SUN + VIEW)
+SUN_COL = np.array([1.08, 1.0, 0.88])
+SKY_COL = np.array([0.50, 0.58, 0.72])
+
+# Plan colour names (palette ramp names, kept for compatibility) to RGB.
+COLOURS = {
+    "sand": (0.80, 0.72, 0.56), "blue": (0.46, 0.56, 0.66), "olive": (0.52, 0.56, 0.42),
+    "concrete": (0.86, 0.84, 0.78), "gray": (0.62, 0.62, 0.62), "brick": (0.58, 0.29, 0.21),
+    "asphalt": (0.24, 0.25, 0.27), "dirt": (0.40, 0.28, 0.20), "purple": (0.42, 0.33, 0.42),
+    "teal": (0.25, 0.45, 0.45), "blood": (0.62, 0.10, 0.10), "fire": (0.85, 0.45, 0.10),
+    "glow": (0.92, 0.85, 0.55), "grass": (0.36, 0.52, 0.22), "foliage": (0.22, 0.38, 0.16),
+    "skin": (0.80, 0.60, 0.45),
+}
+ROOF_COLOURS = {
+    "brick": (0.45, 0.22, 0.17), "asphalt": (0.26, 0.27, 0.30), "dirt": (0.36, 0.27, 0.21),
+    "purple": (0.30, 0.25, 0.32), "concrete": (0.55, 0.54, 0.52), "gray": (0.40, 0.40, 0.42),
+}
+CAR_COLOURS = {
+    "blue": (0.14, 0.26, 0.52), "blood": (0.58, 0.07, 0.06), "olive": (0.32, 0.36, 0.20),
+    "purple": (0.33, 0.18, 0.38), "gray": (0.55, 0.56, 0.58), "sand": (0.78, 0.74, 0.62),
+}
+
+FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fontsrc", "DejaVuSans-Bold.ttf")
+
+
+# ---------------------------------------------------------------------------
+# Noise
+
+def _hash(ix, iy, seed):
+    h = (ix.astype(np.int64) * 374761393 + iy.astype(np.int64) * 668265263 + seed * 982451653) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    h = h ^ (h >> 16)
+    return (h & 0xFFFFFF).astype(np.float32) / float(0xFFFFFF)
+
+
+def hash2(x, y, seed=0):
+    """Random value 0..1 per integer cell."""
+    return _hash(np.floor(x).astype(np.int64), np.floor(y).astype(np.int64), seed)
+
+
+def vnoise(x, y, seed=0):
+    ix, iy = np.floor(x), np.floor(y)
+    fx, fy = (x - ix).astype(np.float32), (y - iy).astype(np.float32)
+    ix, iy = ix.astype(np.int64), iy.astype(np.int64)
+    u, v = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+    a, b = _hash(ix, iy, seed), _hash(ix + 1, iy, seed)
+    c, d = _hash(ix, iy + 1, seed), _hash(ix + 1, iy + 1, seed)
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+
+
+def fbm(x, y, octaves=4, seed=0, gain=0.5):
+    acc, amp, tot = 0.0, 1.0, 0.0
+    for o in range(octaves):
+        acc = acc + amp * vnoise(x, y, seed + o * 17)
+        tot += amp
+        amp *= gain
+        x, y = x * 2.03 + 1.7, y * 2.03 + 3.1
+    return acc / tot
+
+
+def smooth(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+# ---------------------------------------------------------------------------
+# Geometry
+
+class Scene:
+    """Triangles with materials, grouped into objects."""
+
+    def __init__(self, w, h, seed):
+        self.w, self.h = w, h
+        self.rnd = random.Random(seed)
+        self.seed = seed
+        self.v = []          # (3, 3) per triangle: X, Y, Z
+        self.mat = []        # material name per triangle
+        self.col = []        # base RGB per triangle
+        self.kind = []       # normal mode: 0 flat, 1 ellipsoid, 2 vertical cylinder, 3 axis cylinder, 4 tube
+        self.par = []        # 8 floats of normal / texture parameters
+        self.oid = []        # object index per triangle
+        self.objects = []    # dicts: group, front (bg y of its south face)
+        self.images = []     # textures for "sign"
+        self.cur = -1
+
+    def begin(self, group, front):
+        self.objects.append({"group": group, "front": front})
+        self.cur = len(self.objects) - 1
+        return self.cur
+
+    def tri(self, a, b, c, mat, col, kind=0, par=None):
+        self.v.append((a, b, c))
+        self.mat.append(mat)
+        self.col.append(col)
+        self.kind.append(kind)
+        p = list(par or [])
+        self.par.append(p + [0.0] * (8 - len(p)))
+        self.oid.append(self.cur)
+
+    def quad(self, a, b, c, d, mat, col, kind=0, par=None):
+        self.tri(a, b, c, mat, col, kind, par)
+        self.tri(a, c, d, mat, col, kind, par)
+
+    def box(self, x0, x1, y0, y1, z0, z1, mat, col, faces="tsewn", fmat=None, par=None):
+        """Axis aligned box (real units).  faces: t top, s south, e east,
+        w west, n north, b bottom.  fmat: {face: (mat, col)} overrides."""
+        P = lambda x, y, z: (x, y, z)
+        F = {
+            "t": (P(x0, y1, z0), P(x1, y1, z0), P(x1, y1, z1), P(x0, y1, z1)),
+            "s": (P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)),
+            "n": (P(x0, y0, z0), P(x1, y0, z0), P(x1, y1, z0), P(x0, y1, z0)),
+            "e": (P(x1, y0, z0), P(x1, y0, z1), P(x1, y1, z1), P(x1, y1, z0)),
+            "w": (P(x0, y0, z0), P(x0, y0, z1), P(x0, y1, z1), P(x0, y1, z0)),
+            "b": (P(x0, y0, z0), P(x1, y0, z0), P(x1, y0, z1), P(x0, y0, z1)),
+        }
+        for f in faces:
+            m, c = (fmat or {}).get(f, (mat, col))
+            self.quad(*F[f], m, c, 0, par)
+
+    def ellipsoid(self, c, r, mat, col, seg=12, rings=8, jitter=0.0, par_extra=None, flat_bottom=None):
+        cx, cy, cz = c
+        rx, ry, rz = r
+        rows = []
+        for i in range(rings + 1):
+            th = math.pi * i / rings
+            row = []
+            for k in range(seg):
+                ph = math.tau * (k + 0.5 * (i % 2)) / seg
+                j = 1.0
+                if jitter and 0 < i < rings:
+                    j = 1.0 + self.rnd.uniform(-jitter, jitter)
+                x = cx + rx * j * math.sin(th) * math.cos(ph)
+                z = cz + rz * j * math.sin(th) * math.sin(ph)
+                y = cy + ry * j * math.cos(th)
+                if flat_bottom is not None:
+                    y = max(y, flat_bottom)
+                row.append((x, y, z))
+            rows.append(row)
+        par = [cx, cy, cz, rx, ry, rz] + list(par_extra or [0, 0])
+        for i in range(rings):
+            for k in range(seg):
+                k2 = (k + 1) % seg
+                a, b = rows[i][k], rows[i][k2]
+                cc, d = rows[i + 1][k2], rows[i + 1][k]
+                if i > 0:
+                    self.tri(a, b, cc, mat, col, 1, par)
+                if i < rings - 1:
+                    self.tri(a, cc, d, mat, col, 1, par)
+
+    def cylinder(self, base, axis, r, length, mat, col, sides=10, caps=(True, True), cap_mat=None, r1=None):
+        """Cylinder (or cone with r1) from base along unit axis."""
+        base, axis = np.asarray(base, float), norm(axis)
+        up = np.array([0, 1.0, 0]) if abs(axis[1]) < 0.9 else np.array([1.0, 0, 0])
+        u = norm(np.cross(axis, up))
+        w = np.cross(axis, u)
+        r1 = r if r1 is None else r1
+        top = base + axis * length
+        ring0 = [tuple(base + r * (math.cos(a) * u + math.sin(a) * w))
+                 for a in (math.tau * k / sides for k in range(sides))]
+        ring1 = [tuple(top + r1 * (math.cos(a) * u + math.sin(a) * w))
+                 for a in (math.tau * k / sides for k in range(sides))]
+        par = list(base) + list(axis) + [0, 0]
+        for k in range(sides):
+            k2 = (k + 1) % sides
+            self.quad(ring0[k], ring0[k2], ring1[k2], ring1[k], mat, col, 3, par)
+        cm, cc = cap_mat or (mat, col)
+        if caps[0]:
+            for k in range(sides):
+                self.tri(tuple(base), ring0[k], ring0[(k + 1) % sides], cm, cc)
+        if caps[1]:
+            for k in range(sides):
+                self.tri(tuple(top), ring1[k], ring1[(k + 1) % sides], cm, cc)
+
+    def tube(self, axis, start, end, qc, yc, a, b, mat, col, seg=12, ybot=None):
+        """A long rounded shape along X (axis 0) or Z (axis 2): its section
+        is the upper half-plus of an ellipse (half widths a across, b up),
+        flattened at ybot.  Smooth normals across the section."""
+        pts = []
+        for k in range(seg + 1):
+            t = math.pi * k / seg          # 0..pi over the top
+            q = qc + a * math.cos(t)
+            y = yc + b * math.sin(t)
+            pts.append((q, y))
+        lo = ybot if ybot is not None else yc
+        prof = [(qc + a, lo)] + pts + [(qc - a, lo)]
+        par = [axis, qc, yc, a, b, 0, 0, 0]
+
+        def P(s, q, y):
+            return (s, y, q) if axis == 0 else (q, y, s)
+        for k in range(len(prof) - 1):
+            (q0, y0), (q1, y1) = prof[k], prof[k + 1]
+            self.quad(P(start, q0, y0), P(end, q0, y0), P(end, q1, y1), P(start, q1, y1), mat, col, 4, par)
+        # End caps (flat).
+        for s in (start, end):
+            c = P(s, qc, (yc + lo) / 2)
+            for k in range(len(prof) - 1):
+                self.tri(c, P(s, *prof[k]), P(s, *prof[k + 1]), mat, col, 0)
+
+
+# ---------------------------------------------------------------------------
+# Plan -> scene
+
+def RX(x):
+    return float(x)
+
+
+def RZ(gy):
+    return float(gy) * R2
+
+
+def RY(h):
+    return float(h) * R2
+
+
+def build_house(sc, b):
+    x0, y0, x1, y1 = b["rect"]
+    X0, X1, Z0, Z1 = RX(x0), RX(x1), RZ(y0), RZ(y1)
+    h = b["height"]
+    flat = b.get("flat")
+    Hw = RY(h * (1.0 if flat else 0.78))
+    wall = b["wall"]
+    wcol = COLOURS.get(wall, (0.7, 0.7, 0.7))
+    wmat = {"brick": "brick", "concrete": "stucco", "gray": "stucco"}.get(wall, "siding")
+    trim = (0.90, 0.89, 0.85)
+    sc.begin("building", y1)
+    # Walls and a foundation.
+    sc.box(X0, X1, 0, Hw, Z0, Z1, wmat, wcol, "sewn")
+    sc.box(X0 - 0.6, X1 + 0.6, 0, 3.2, Z1 - 1, Z1 + 0.8, "concrete", (0.55, 0.53, 0.50), "tsew")
+    # Corner boards.
+    if wmat == "siding":
+        for xc in (X0, X1 - 2.6):
+            sc.box(xc, xc + 2.6, 3.2, Hw, Z1, Z1 + 0.6, "paint", trim, "sew")
+    door_x = b.get("door", (x0 + x1) // 2)
+    shop = bool(b.get("sign"))
+    if shop:
+        build_storefront(sc, b, X0, X1, Z1, Hw, door_x)
+    else:
+        # Door with a frame, a step and a little porch roof.
+        dw, dh = 15.0, min(Hw * 0.72, 44.0)
+        garage = b.get("garage") or (flat and not shop)
+        if garage:
+            gw = min(46.0, (X1 - X0) * 0.55)
+            sc.box(door_x - gw / 2 - 2, door_x + gw / 2 + 2, 0, min(Hw * 0.8, 50) + 2, Z1, Z1 + 0.7, "paint", trim, "sew")
+            sc.box(door_x - gw / 2, door_x + gw / 2, 0, min(Hw * 0.8, 50), Z1 + 0.7, Z1 + 1.0, "garage",
+                   (0.80, 0.79, 0.76), "s")
+        else:
+            dc = COLOURS.get(b.get("door_ramp", "dirt"), (0.4, 0.28, 0.2))
+            sc.box(door_x - dw / 2 - 2, door_x + dw / 2 + 2, 0, dh + 2, Z1, Z1 + 0.7, "paint", trim, "sew")
+            sc.box(door_x - dw / 2, door_x + dw / 2, 0, dh, Z1 + 0.7, Z1 + 1.1, "door", dc, "s")
+            sc.box(door_x + dw / 2 - 4, door_x + dw / 2 - 2.5, dh * 0.45, dh * 0.5, Z1 + 1.1, Z1 + 1.8, "metal",
+                   (0.85, 0.75, 0.4), "tse")
+            sc.box(door_x - dw / 2 - 6, door_x + dw / 2 + 6, 0, 2.5, Z1 + 0.8, Z1 + 9, "concrete",
+                   (0.66, 0.64, 0.60), "tsew")
+            sc.box(door_x - dw / 2 - 8, door_x + dw / 2 + 8, dh + 3, dh + 4.2, Z1, Z1 + 10, "paint",
+                   ROOF_COLOURS.get(b["roof"], (0.3, 0.3, 0.3)), "tsew")
+        # Windows.
+        ww, wh = 17.0, min(Hw * 0.36, 26.0)
+        wy = max(Hw * 0.38, 12.0)
+        xs = []
+        x = X0 + 16
+        while x + ww < X1 - 12:
+            if abs(x + ww / 2 - door_x) > (36 if not garage else 40):
+                xs.append(x)
+                x += ww + 22
+            else:
+                x += 8
+        for wx in xs:
+            build_window(sc, wx, wx + ww, wy, wy + wh, Z1, trim, shutters=(wmat == "siding"),
+                         shutter_col=ROOF_COLOURS.get(b["roof"], (0.25, 0.25, 0.28)))
+    # Roof.
+    rcol = ROOF_COLOURS.get(b["roof"], (0.35, 0.33, 0.32))
+    if flat:
+        ov = 0.0
+        sc.box(X0, X1, Hw, Hw + 0.2, Z0, Z1, "gravel", (0.50, 0.49, 0.47), "t")
+        pc = wcol if wmat != "brick" else (0.62, 0.60, 0.56)
+        for bx in ((X0 - 1, X1 + 1, Z0 - 1, Z0 + 3), (X0 - 1, X1 + 1, Z1 - 3, Z1 + 1),
+                   (X0 - 1, X0 + 3, Z0, Z1), (X1 - 3, X1 + 1, Z0, Z1)):
+            sc.box(bx[0], bx[1], Hw, Hw + 5, bx[2], bx[3], "concrete", (0.70, 0.69, 0.66), "tsewn")
+        # Rooftop units.
+        n = max(1, int((X1 - X0) // 110))
+        for i in range(n):
+            ux = X0 + 20 + i * (X1 - X0 - 50) / max(1, n) + sc.rnd.uniform(0, 20)
+            uz = Z0 + 18 + sc.rnd.uniform(0, max(1, (Z1 - Z0) - 70))
+            sc.box(ux, ux + 26, Hw, Hw + 16, uz, uz + 22, "vent", (0.68, 0.69, 0.70), "tsewn")
+            sc.cylinder((ux + 13, Hw + 16, uz + 11), (0, 1, 0), 6, 1.5, "metal", (0.35, 0.36, 0.38), 10)
+    else:
+        ov = 5.0
+        ex0, ex1, ez0, ez1 = X0 - ov, X1 + ov, Z0 - ov, Z1 + ov
+        d = (ez1 - ez0) / 2
+        pitch = 0.62
+        yr = Hw + d * pitch
+        rx0, rx1 = ex0 + d, ex1 - d
+        if rx1 < rx0:
+            rx0 = rx1 = (ex0 + ex1) / 2
+        zc = (ez0 + ez1) / 2
+        A, B, C, D = (ex0, Hw, ez1), (ex1, Hw, ez1), (ex1, Hw, ez0), (ex0, Hw, ez0)
+        R0, R1 = (rx0, yr, zc), (rx1, yr, zc)
+        sc.quad(A, B, R1, R0, "shingle", rcol, 0, [Hw, 0])        # south
+        sc.quad(C, D, R0, R1, "shingle", rcol, 0, [Hw, 0])        # north
+        sc.tri(B, C, R1, "shingle", rcol, 0, [Hw, 0])             # east
+        sc.tri(D, A, R0, "shingle", rcol, 0, [Hw, 0])             # west
+        # Fascia board under the eaves, and a ridge cap.
+        sc.box(ex0, ex1, Hw - 2.2, Hw, ez1 - 0.6, ez1, "paint", trim, "s")
+        if rx1 > rx0:
+            sc.box(rx0, rx1, yr - 0.4, yr + 0.9, zc - 1.2, zc + 1.2, "shingle", tuple(c * 0.8 for c in rcol), "ts", None, [Hw, 0])
+        if b.get("chimney", True) and (X1 - X0) > 150:
+            cx = X0 + (X1 - X0) * 0.72
+            cz = zc - 6
+            sc.box(cx, cx + 12, Hw, yr + 14, cz, cz + 12, "brick", (0.52, 0.26, 0.2), "tsewn")
+            sc.box(cx - 1, cx + 13, yr + 14, yr + 16, cz - 1, cz + 13, "concrete", (0.6, 0.58, 0.55), "tsewn")
+    return Hw
+
+
+def build_window(sc, x0, x1, y0, y1, Z1, trim, shutters=True, shutter_col=(0.2, 0.2, 0.2)):
+    t = 1.6
+    sc.box(x0 - t, x1 + t, y0 - t, y1 + t, Z1, Z1 + 0.5, "paint", trim, "s")
+    sc.box(x0, x1, y0, y1, Z1 + 0.2, Z1 + 0.3, "glass", (0.2, 0.25, 0.3), "s", None, [y0, y1])
+    sc.box(x0 - t, x1 + t, y0 + (y1 - y0) / 2 - 0.6, y0 + (y1 - y0) / 2 + 0.6, Z1 + 0.3, Z1 + 0.9, "paint", trim, "s")
+    sc.box((x0 + x1) / 2 - 0.6, (x0 + x1) / 2 + 0.6, y0, y1, Z1 + 0.3, Z1 + 0.9, "paint", trim, "s")
+    sc.box(x0 - t - 1, x1 + t + 1, y0 - t - 1.5, y0 - t, Z1, Z1 + 2.2, "paint", trim, "ts")
+    if shutters:
+        for sx in (x0 - t - 6, x1 + t):
+            sc.box(sx, sx + 6, y0 - t, y1 + t, Z1, Z1 + 0.8, "shutter", shutter_col, "sew")
+
+
+def build_storefront(sc, b, X0, X1, Z1, Hw, door_x):
+    gy1 = Hw * 0.5
+    # Big windows with mullions, a glass door, an awning and a sign.
+    sc.box(X0 + 8, X1 - 8, 3.2, gy1, Z1, Z1 + 0.3, "glass", (0.18, 0.22, 0.26), "s", None, [3.2, gy1])
+    x = X0 + 8
+    while x <= X1 - 8:
+        sc.box(x - 1, x + 1, 3.2, gy1, Z1 + 0.3, Z1 + 1.0, "metal", (0.22, 0.22, 0.24), "s")
+        x += 38
+    sc.box(X0 + 8, X1 - 8, gy1, gy1 + 1.6, Z1 + 0.3, Z1 + 1.2, "metal", (0.22, 0.22, 0.24), "ts")
+    sc.box(door_x - 13, door_x + 13, 3.2, gy1 - 3, Z1 + 0.4, Z1 + 0.6, "glass", (0.12, 0.15, 0.18), "s", None, [3.2, gy1])
+    sc.box(door_x - 14, door_x + 14, gy1 - 3, gy1 - 1, Z1 + 0.6, Z1 + 1.2, "metal", (0.6, 0.6, 0.62), "s")
+    # Awning: a sloped striped sheet.
+    ay = gy1 + 6
+    a0, a1 = (X0 + 4, ay + 10, Z1), (X1 - 4, ay + 10, Z1)
+    a2, a3 = (X1 - 4, ay - 4, Z1 + 16), (X0 + 4, ay - 4, Z1 + 16)
+    col = COLOURS.get(b.get("door_ramp", "teal"))
+    sc.quad(a3, a2, a1, a0, "awning", col)
+    sc.box(X0 + 4, X1 - 4, ay - 8, ay - 4, Z1 + 15.6, Z1 + 16.4, "awning", col, "sew")
+    # Sign board above the awning.
+    text = b.get("sign_text", "MAPLE MARKET")
+    sw = min(220.0, (X1 - X0) * 0.6)
+    sx0 = (X0 + X1) / 2 - sw / 2
+    sy0, sy1 = ay + 16, min(Hw - 6, ay + 40)
+    img = Image.new("RGB", (int(sw * 4), int((sy1 - sy0) * 4)), (122, 22, 20))
+    dr = ImageDraw.Draw(img)
+    size = int((sy1 - sy0) * 4 * 0.62)
+    font = ImageFont.truetype(FONT, size)
+    while dr.textlength(text, font=font) > img.width * 0.9 and size > 8:
+        size -= 2
+        font = ImageFont.truetype(FONT, size)
+    tw = dr.textlength(text, font=font)
+    dr.text(((img.width - tw) / 2, img.height * 0.17), text, font=font, fill=(244, 232, 200))
+    dr.rectangle((4, 4, img.width - 5, img.height - 5), outline=(240, 220, 180), width=4)
+    sc.images.append(np.asarray(img, np.float32) / 255.0)
+    sc.box(sx0 - 1.5, sx0 + sw + 1.5, sy0 - 1.5, sy1 + 1.5, Z1, Z1 + 1.6, "metal", (0.2, 0.2, 0.2), "tsew")
+    sc.box(sx0, sx0 + sw, sy0, sy1, Z1 + 1.6, Z1 + 2.0, "sign", (1, 1, 1), "s", None,
+           [sx0, sy1, sw, sy1 - sy0, len(sc.images) - 1])
+
+
+def build_tree(sc, t, seed):
+    x, y = t["pos"]
+    r = float(t.get("r", 26))
+    trunk = float(t.get("trunk", 22))
+    rnd = random.Random(seed)
+    X, Z = RX(x), RZ(y)
+    sc.begin("tree", y)
+    cy = RY(trunk + 0.7 * r)
+    sc.cylinder((X, 0, Z), (0, 1, 0), 3.4, cy, "bark", (0.36, 0.27, 0.20), 9, (False, False), r1=2.2)
+    # Two branches into the crown.
+    for ang in (rnd.uniform(0, 3), rnd.uniform(3, 6)):
+        d = norm([math.cos(ang), 1.2, math.sin(ang)])
+        sc.cylinder((X, cy * 0.62, Z), d, 1.6, r * 0.7, "bark", (0.33, 0.25, 0.19), 6, (False, False), r1=0.8)
+    green = COLOURS["grass"] if t.get("ramp") == "grass" else COLOURS["foliage"]
+    green = tuple(c * rnd.uniform(0.92, 1.08) for c in green)
+    # Crown: one big clump plus smaller ones around it, a little lumpy.
+    sc.ellipsoid((X, cy, Z), (r * 0.85, r * 0.78, r * 0.85), "leaf", green, 14, 9, 0.06, [seed, 0])
+    n = 9 if r > 24 else 7
+    for i in range(n):
+        a = math.tau * i / n + rnd.uniform(-0.3, 0.3)
+        e = rnd.uniform(-0.25, 0.75)
+        rr = r * rnd.uniform(0.42, 0.6)
+        dist = r * rnd.uniform(0.5, 0.62)
+        cx = X + math.cos(a) * dist * math.cos(e * 0.9)
+        cz = Z + math.sin(a) * dist * math.cos(e * 0.9)
+        cyy = cy + math.sin(e * 0.9) * dist * 0.85
+        sc.ellipsoid((cx, cyy, cz), (rr, rr * 0.9, rr), "leaf", green, 10, 7, 0.08, [seed + i + 1, 0])
+    sc.ellipsoid((X + rnd.uniform(-4, 4), cy + r * 0.55, Z + rnd.uniform(-4, 4)), (r * 0.5, r * 0.45, r * 0.5),
+                 "leaf", green, 10, 7, 0.08, [seed + 99, 0])
+
+
+def build_bush(sc, X, Z, r, col, seed, group="bush"):
+    rnd = random.Random(seed)
+    sc.begin(group, Z / R2)
+    for i in range(3):
+        rr = r * rnd.uniform(0.65, 0.9)
+        sc.ellipsoid((X + rnd.uniform(-r, r) * 0.5, rr * 0.75, Z + rnd.uniform(-r, r) * 0.3),
+                     (rr, rr * 0.85, rr), "leaf", col, 9, 6, 0.08, [seed + i, 0], flat_bottom=0.0)
+
+
+def build_hedge(sc, hd):
+    x0, y0, x1, y1 = hd["rect"]
+    hh = RY(hd.get("height", 16))
+    col = (0.20, 0.36, 0.15)
+    sc.begin("hedge", y1)
+    if (x1 - x0) >= (y1 - y0):
+        a = (RZ(y1) - RZ(y0)) / 2
+        sc.tube(0, RX(x0), RX(x1), (RZ(y0) + RZ(y1)) / 2, hh - a * 0.8, a, a * 0.8 + 0.5, "leaf", col, 10, 0.0)
+        sc.box(RX(x0), RX(x1), 0, hh - a * 0.8, RZ(y0), RZ(y1), "leaf", col, "sewn", None, [11, 0])
+    else:
+        a = (RX(x1) - RX(x0)) / 2
+        sc.tube(2, RZ(y0), RZ(y1), (RX(x0) + RX(x1)) / 2, hh - a * 0.8, a, a * 0.8 + 0.5, "leaf", col, 10, 0.0)
+        sc.box(RX(x0), RX(x1), 0, hh - a * 0.8, RZ(y0), RZ(y1), "leaf", col, "sewn", None, [12, 0])
+
+
+def build_fence(sc, f):
+    x0, y0, x1, y1 = f["rect"]
+    fh = RY(f.get("height", 20)) * 0.75
+    col = {"sand": (0.90, 0.88, 0.82), "dirt": (0.52, 0.38, 0.26)}.get(f.get("ramp", "sand"), (0.85, 0.83, 0.78))
+    mat = "paint" if f.get("ramp", "sand") == "sand" else "wood"
+    sc.begin("fence", y1)
+    horiz = (x1 - x0) >= (y1 - y0)
+    zc = (RZ(y0) + RZ(y1)) / 2
+    if horiz:
+        X = RX(x0)
+        while X < RX(x1) - 3:
+            sc.box(X, X + 3.6, 0, fh, zc - 0.6, zc + 0.6, mat, col, "sew")
+            sc.tri((X, fh, zc + 0.6), (X + 3.6, fh, zc + 0.6), (X + 1.8, fh + 2.5, zc + 0.6), mat, col)
+            X += 6.0
+        for ry in (fh * 0.25, fh * 0.75):
+            sc.box(RX(x0), RX(x1), ry, ry + 2.2, zc - 1.8, zc - 0.6, mat, tuple(c * 0.85 for c in col), "ts")
+    else:
+        sc.box(RX(x0), RX(x1), 0, fh, RZ(y0), RZ(y1), mat, col, "tsew")
+
+
+def build_car(sc, car, seed):
+    x, y = car["pos"]
+    w, d = car.get("size", (70, 34))
+    col = CAR_COLOURS.get(car.get("ramp", "blue"), (0.3, 0.3, 0.35))
+    sc.begin("car", y)
+    X0, X1 = RX(x) + 1, RX(x + w) - 1
+    Zm = (RZ(y - d) + RZ(y)) / 2
+    half = min(16.0, (RZ(y) - RZ(y - d)) / 2 - 2)
+    L = X1 - X0
+    face = car.get("face", 1)          # 1: front to the east
+    def fx(t):
+        return X0 + t * L if face > 0 else X1 - t * L
+    # Lower body: rounded along its length, a bumper strip below.
+    lo, hi = min(fx(0.0), fx(1.0)), max(fx(0.0), fx(1.0))
+    sc.tube(0, lo + 1.0, hi - 1.0, Zm, 10.0, half, 4.6, "carpaint", col, 10, 4.0)
+    sc.box(lo + 0.5, hi - 0.5, 3.0, 6.0, Zm - half + 0.4, Zm + half - 0.4, "rubber", (0.12, 0.12, 0.13), "tsewn")
+    sc.box(lo, hi, 5.0, 8.0, Zm - half + 0.6, Zm + half - 0.6, "metal", (0.55, 0.56, 0.58), "ew")
+    # Cabin: a tapered block with glass sides.
+    ca, cb = sorted((fx(0.28), fx(0.74)))
+    ia, ib = sorted((fx(0.34), fx(0.66)))
+    hz = half - 1.2
+    hz2 = half - 3.5
+    y0, y1 = 13.6, 23.5
+    base = [(ca, y0, Zm + hz), (cb, y0, Zm + hz), (cb, y0, Zm - hz), (ca, y0, Zm - hz)]
+    top = [(ia, y1, Zm + hz2), (ib, y1, Zm + hz2), (ib, y1, Zm - hz2), (ia, y1, Zm - hz2)]
+    sc.quad(top[0], top[1], top[2], top[3], "carpaint", col)
+    for i in range(4):
+        j = (i + 1) % 4
+        sc.quad(base[i], base[j], top[j], top[i], "glass", (0.1, 0.13, 0.17), 0, [y0, y1])
+    # Wheels on the visible (south) side, and the hidden side for shadows.
+    for t in (0.18, 0.80):
+        for zs in (Zm + half - 2.5, Zm - half + 0.5):
+            sc.cylinder((fx(t), 6.5, zs), (0, 0, 1), 6.2, 2.4, "rubber", (0.08, 0.08, 0.09), 12,
+                        (False, True), cap_mat=("metal", (0.55, 0.56, 0.58)))
+    # Lights.
+    fl, rl = fx(0.995), fx(0.005)
+    for zz in (Zm + half - 5, Zm - half + 2):
+        sc.box(min(fl, fl + face * 1.2), max(fl, fl + face * 1.2), 10, 13, zz, zz + 3, "lamp", (1.0, 0.95, 0.8), "sewt")
+        sc.box(min(rl, rl - face * 1.2), max(rl, rl - face * 1.2), 10, 13, zz, zz + 3, "lamp", (0.75, 0.08, 0.06), "sewt")
+
+
+def build_lamp(sc, l):
+    x, y = l["pos"]
+    X, Z = RX(x), RZ(y)
+    sc.begin("lamp", y)
+    H = RY(64)
+    dark = (0.20, 0.21, 0.22)
+    sc.box(X - 2.5, X + 2.5, 0, 3, Z - 2.5, Z + 2.5, "metal", dark, "tsew")
+    sc.cylinder((X, 0, Z), (0, 1, 0), 1.3, H, "metal", dark, 8, (False, True))
+    # Arm towards the road (east or west, whichever way the road is).
+    s = l.get("arm", 1 if x < 640 else -1)
+    sc.cylinder((X, H - 3, Z), (s, 0.12, 0), 0.9, 16, "metal", dark, 6, (False, False))
+    hx = X + s * 16
+    sc.box(min(hx - 5 * s, hx + 3 * s), max(hx - 5 * s, hx + 3 * s), H - 3, H + 0.5, Z - 3, Z + 3, "metal", dark, "tsewn")
+    sc.box(min(hx - 4.5 * s, hx + 2.5 * s), max(hx - 4.5 * s, hx + 2.5 * s), H - 3.6, H - 3, Z - 2.4, Z + 2.4,
+           "lamp", (1.0, 0.96, 0.80), "sewb")
+
+
+def build_border(sc, w, h, width=10):
+    """A low wall all round the map (the edge the player can't cross)."""
+    col = (0.64, 0.62, 0.58)
+    sc.begin("border", h)
+    W, Hh = RX(w), RZ(h)
+    t = RZ(width)
+    sc.box(0, W, 0, RY(16), 0, t, "block", col, "tsew")
+    sc.box(-1, W + 1, RY(16), RY(16) + 2.5, -1, t + 1.5, "concrete", (0.72, 0.70, 0.66), "tsewn")
+    sc.box(0, width, 0, RY(10), t, Hh, "block", col, "tsew")
+    sc.box(W - width, W, 0, RY(10), t, Hh, "block", col, "tsew")
+    sc.box(0, W, 0, RY(10), Hh - t, Hh, "block", col, "tsew")
+
+
+def build_props(sc, plan, c_attr):
+    """Small street furniture from plan["props"]."""
+    for p in plan.get("props", []):
+        kind = p["kind"]
+        x, y = p["pos"]
+        X, Z = RX(x), RZ(y)
+        if kind == "bush":
+            col = COLOURS["foliage"] if p.get("dark", True) else (0.30, 0.45, 0.20)
+            build_bush(sc, X, Z, p.get("r", 7.0), col, int(x * 7 + y))
+            c_attr(x - 5, y - 4, x + 5, y + 2, 10)
+        elif kind == "mailbox":
+            sc.begin("prop", y)
+            sc.box(X - 0.8, X + 0.8, 0, 18, Z - 0.8, Z + 0.8, "wood", (0.40, 0.30, 0.22), "sew")
+            sc.box(X - 5, X + 5, 18, 23.5, Z - 3, Z + 3, "metal", (0.20, 0.22, 0.26), "tsewn")
+            sc.box(X + 3, X + 3.8, 22, 28, Z + 2, Z + 3, "paint", (0.75, 0.10, 0.08), "sew")
+            c_attr(x - 3, y - 2, x + 3, y + 2, 14)
+        elif kind == "hydrant":
+            sc.begin("prop", y)
+            red = (0.70, 0.12, 0.08)
+            sc.cylinder((X, 0, Z), (0, 1, 0), 3.2, 12, "paint", red, 10, (False, True))
+            sc.ellipsoid((X, 12, Z), (3.2, 2.6, 3.2), "paint", red, 10, 5)
+            sc.cylinder((X - 5, 8, Z), (1, 0, 0), 1.3, 10, "paint", red, 6)
+            c_attr(x - 3, y - 2, x + 3, y + 2, 10)
+        elif kind == "bin":
+            sc.begin("prop", y)
+            col = (0.18, 0.34, 0.22)
+            sc.cylinder((X, 0, Z), (0, 1, 0), 5.2, 17, "metal", col, 12, (False, True), r1=5.8)
+            sc.cylinder((X, 17, Z), (0, 1, 0), 6.2, 1.6, "metal", (0.15, 0.16, 0.17), 12)
+            c_attr(x - 5, y - 4, x + 5, y + 3, 14)
+        elif kind == "bench":
+            sc.begin("prop", y)
+            wood = (0.50, 0.34, 0.22)
+            iron = (0.12, 0.12, 0.13)
+            L = p.get("len", 34)
+            for lx in (X + 3, X + L - 5):
+                sc.box(lx, lx + 2, 0, 9, Z - 5, Z + 4, "metal", iron, "tsew")
+                sc.box(lx, lx + 2, 9, 19, Z - 6, Z - 4, "metal", iron, "tsew")
+            for k in range(3):
+                sc.box(X, X + L, 8.5, 9.6, Z - 4 + k * 2.8, Z - 2 + k * 2.8, "wood", wood, "ts")
+            for k in range(2):
+                sc.box(X, X + L, 12 + k * 3.6, 14.4 + k * 3.6, Z - 6, Z - 5, "wood", wood, "ts")
+            c_attr(x, y - 4, x + L, y + 3, 10)
+        elif kind == "planter":
+            sc.begin("prop", y)
+            sc.box(X - 9, X + 9, 0, 7, Z - 6, Z + 6, "block", (0.62, 0.60, 0.56), "tsew")
+            build_bush(sc, X, Z, 7, (0.28, 0.44, 0.2), int(x + y * 3), "prop")
+            c_attr(x - 7, y - 4, x + 7, y + 4, 12)
+
+
+# ---------------------------------------------------------------------------
+# Ground
+
+def paint_ground(plan, K):
+    """Ground albedo (H*K, W*K, 3) and a material map."""
+    W, H = plan["size"]
+    W2, H2 = W * K, H * K
+    yy, xx = np.mgrid[0:H2, 0:W2].astype(np.float32)
+    gx, gy = (xx + 0.5) / K, (yy + 0.5) / K
+    seed = plan.get("seed", 1)
+    MAT = np.zeros((H2, W2), np.uint8)      # 0 grass 1 road 2 walk 3 lot 4 path 5 bed 6 drive
+    def rect(r, v):
+        x0, y0, x1, y1 = r
+        MAT[int(y0 * K):int(y1 * K), int(x0 * K):int(x1 * K)] = v
+    for r in plan.get("paths", []):
+        rect(r["rect"], 4)
+    for r in plan.get("beds", []):
+        rect(r["rect"], 5)
+    for r in plan.get("drives", []):
+        rect(r["rect"], 6)
+    for r in plan.get("lots", []):
+        rect(r["rect"], 3)
+    for r in plan.get("roads", []):
+        rect(r["rect"], 1)
+    for r in plan.get("sidewalks", []):
+        rect(r["rect"], 2)
+    for r in plan.get("walks", []):
+        rect(r["rect"], 2)
+    out = np.zeros((H2, W2, 3), np.float32)
+
+    # Grass: patches of lighter and drier grass, blades, a few weeds.
+    m = MAT == 0
+    big = fbm(gx[m] / 70, gy[m] / 70, 3, seed)
+    mid = fbm(gx[m] / 12, gy[m] / 12, 3, seed + 5)
+    fine = hash2(gx[m] * K, gy[m] * K, seed + 9)
+    blade = vnoise(gx[m] * 1.6, gy[m] * 0.35, seed + 3)
+    base = np.array([0.27, 0.41, 0.17])
+    dry = np.array([0.42, 0.46, 0.23])
+    t = smooth(0.45, 0.75, big)[:, None]
+    g = base * (1 - t) + dry * t
+    g = g * (0.80 + 0.35 * mid[:, None]) * (0.86 + 0.22 * fine[:, None]) * (0.9 + 0.18 * blade[:, None])
+    flowers = hash2(gx[m] * 0.7, gy[m] * 0.7, seed + 11) > 0.9985
+    g[flowers] = np.array([0.85, 0.82, 0.55])
+    out[m] = g
+
+    # Asphalt (roads and the lot): grain, stains, patches, cracks.
+    for v, tone in ((1, 0.27), (3, 0.30)):
+        m = MAT == v
+        if not m.any():
+            continue
+        grain = hash2(gx[m] * K, gy[m] * K, seed + 21)
+        st = fbm(gx[m] / 40, gy[m] / 40, 4, seed + 22)
+        a = tone * (0.86 + 0.22 * grain) * (0.85 + 0.3 * st)
+        patch = smooth(0.62, 0.70, fbm(gx[m] / 90, gy[m] / 90, 2, seed + 23))
+        a = a * (1 - 0.14 * patch)
+        crack = (np.abs(fbm(gx[m] / 26, gy[m] / 26, 4, seed + 24) - 0.5) < 0.005) & \
+                (fbm(gx[m] / 60, gy[m] / 60, 2, seed + 25) > 0.58)
+        a = np.where(crack, a * 0.55, a)
+        out[m] = np.stack([a * 0.97, a * 0.98, a * 1.04], -1)
+
+    # Concrete walks: slabs with joints, each a slightly different tone.
+    for v in (2, 6):
+        m = MAT == v
+        if not m.any():
+            continue
+        slab = 18.0
+        sx, sy = gx[m] / slab, gy[m] / slab
+        tone = 0.64 + 0.06 * hash2(sx, sy, seed + 31)
+        speck = hash2(gx[m] * K, gy[m] * K, seed + 32)
+        stain = fbm(gx[m] / 25, gy[m] / 25, 3, seed + 33)
+        c = tone * (0.92 + 0.1 * speck) * (0.9 + 0.15 * stain)
+        jx = np.minimum((sx % 1) * slab, (1 - sx % 1) * slab)
+        jy = np.minimum((sy % 1) * slab, (1 - sy % 1) * slab)
+        joint = (np.minimum(jx, jy) < 0.6 / K + 0.25)
+        c = np.where(joint, c * 0.72, c)
+        out[m] = np.stack([c * 1.0, c * 0.98, c * 0.93], -1)
+
+    # Gravel path and mulch beds.
+    m = MAT == 4
+    if m.any():
+        n = fbm(gx[m] / 6, gy[m] / 6, 3, seed + 41)
+        pb = hash2(gx[m] * 1.5, gy[m] * 1.5, seed + 42)
+        c = 0.52 * (0.8 + 0.3 * n) * (0.85 + 0.3 * pb)
+        out[m] = np.stack([c * 1.05, c * 0.95, c * 0.78], -1)
+    m = MAT == 5
+    if m.any():
+        n = fbm(gx[m] / 3, gy[m] / 3, 3, seed + 51)
+        c = np.stack([0.30 + 0 * n, 0.20 + 0 * n, 0.13 + 0 * n], -1) * (0.7 + 0.5 * n[:, None])
+        f = hash2(gx[m] * 0.55, gy[m] * 0.55, seed + 52)
+        cols = np.array([[0.85, 0.15, 0.15], [0.95, 0.80, 0.20], [0.65, 0.35, 0.75], [0.95, 0.95, 0.92]])
+        pick = (hash2(gx[m] * 0.55, gy[m] * 0.55, seed + 53) * 4).astype(int) % 4
+        sel = f > 0.80
+        c[sel] = cols[pick[sel]]
+        out[m] = c
+
+    # Curbs: walks next to a road get a lit edge; the gutter is dark.
+    road = (MAT == 1) | (MAT == 3)
+    walk = (MAT == 2) | (MAT == 6)
+    def near(mask, r):
+        im = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2 * r + 1))
+        return np.asarray(im) > 0
+    curb = walk & near(road, 2 * K // 2 + 1)
+    out[curb] = out[curb] * 1.18
+    gutter = road & near(walk, K)
+    out[gutter] *= 0.55
+    gutter2 = road & near(walk, 3 * K) & ~gutter
+    out[gutter2] *= 0.85
+    edge = (MAT == 0) & near(walk | road, K)
+    out[edge] *= 0.78
+
+    # Road markings: worn yellow centre dashes, white crossings and stalls.
+    def paint(mask, colr):
+        wear = fbm(gx[mask] / 3, gy[mask] / 3, 3, seed + 61)
+        a = smooth(0.12, 0.32, wear)[:, None] * 0.9
+        out[mask] = out[mask] * (1 - a) + np.array(colr) * a
+    for r in plan.get("roads", []):
+        x0, y0, x1, y1 = r["rect"]
+        horiz = (x1 - x0) > (y1 - y0)
+        if horiz:
+            cy = (y0 + y1) / 2
+            m = (np.abs(gy - cy) < 1.2) & (gx >= x0) & (gx < x1) & (((gx - x0) % 48) < 26) & (MAT == 1)
+        else:
+            cx = (x0 + x1) / 2
+            m = (np.abs(gx - cx) < 1.2) & (gy >= y0) & (gy < y1) & (((gy - y0) % 40) < 22) & (MAT == 1)
+        paint(m, (0.88, 0.74, 0.25))
+    for cw in plan.get("crosswalks", []):
+        x0, y0, x1, y1 = cw["rect"]
+        inside = (gx >= x0) & (gx < x1) & (gy >= y0) & (gy < y1)
+        if (x1 - x0) > (y1 - y0):
+            m = inside & (((gx - x0) % 9) < 5)
+        else:
+            m = inside & (((gy - y0) % 9) < 5)
+        paint(m, (0.88, 0.88, 0.84))
+    for l in plan.get("lots", []):
+        x0, y0, x1, y1 = l["rect"]
+        m = (gx >= x0 + 8) & (gx < x1 - 8) & (gy >= y0 + 4) & (gy < y0 + 44) & (((gx - x0 - 8) % 40) < 1.6)
+        paint(m, (0.88, 0.88, 0.84))
+        stain = (gy > y0 + 12) & (gy < y0 + 40) & (gx > x0) & (gx < x1) & \
+                (fbm(gx / 9, gy / 9, 3, seed + 71) > 0.68) & (MAT == 3)
+        out[stain] *= 0.75
+    # Manholes and drains.
+    for mh in plan.get("manholes", []):
+        x, y = mh
+        d = np.sqrt((gx - x) ** 2 + ((gy - y) * 1.4) ** 2)
+        out[d < 7] *= 0.55
+        ring = (d < 7) & (((gx + gy) % 2.5) < 1.0)
+        out[ring] *= 0.8
+        out[(d >= 7) & (d < 8)] *= 0.75
+    return out, MAT
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+
+def _project(V, K):
+    X, Y, Z = V[..., 0], V[..., 1], V[..., 2]
+    sx = K * X
+    sy = K * (Z - Y) / R2
+    d = (Z + Y) / R2
+    return sx, sy, d
+
+
+def material_albedo(mat, P, N, col, par, sx, sy, sc, seed):
+    """Per pixel albedo, normal perturbation, specular strength."""
+    n = len(P)
+    X, Y, Z = P[:, 0], P[:, 1], P[:, 2]
+    a = col.copy()
+    spec = np.zeros(n, np.float32)
+    dn = None
+    if mat == "siding":
+        board = 4.6
+        f = (Y % board) / board
+        shade = 0.80 + 0.22 * smooth(0.0, 0.25, f)
+        a *= (shade * (0.95 + 0.07 * vnoise(X / 4, Y / 30, seed)))[:, None]
+    elif mat == "brick":
+        row = np.floor(Y / 3.0)
+        off = (row % 2) * 3.6
+        bx = (X + off) / 7.2
+        fx, fy = bx % 1, (Y / 3.0) % 1
+        mortar = (fx < 0.08) | (fy < 0.18)
+        tint = 0.82 + 0.3 * hash2(bx, row, seed)
+        a *= tint[:, None]
+        a[mortar] = np.array([0.66, 0.63, 0.58])
+    elif mat == "stucco":
+        a *= (0.92 + 0.12 * fbm(X / 3, (Y + Z) / 3, 3, seed))[:, None]
+    elif mat == "block":
+        row = np.floor(Y / 6.0)
+        bx = (X + Z + (row % 2) * 8) / 16
+        a *= (0.88 + 0.16 * hash2(bx, row, seed) + 0.06 * vnoise(X, Y + Z, seed))[:, None]
+        a[((bx % 1) < 0.05) | (((Y / 6.0) % 1) < 0.1)] *= 0.7
+    elif mat == "shingle":
+        h0 = par[:, 0]
+        s = (Y - h0) * 1.0
+        rowh = 3.2
+        row = np.floor(s / rowh)
+        side = np.abs(N[:, 0]) > np.abs(N[:, 2])
+        along = np.where(side, Z, X)
+        tab = np.floor((along + (row % 2) * 3.5) / 7.0)
+        fr = (s / rowh) % 1
+        t = 0.80 + 0.28 * hash2(tab, row, seed)
+        lip = 0.70 + 0.30 * smooth(0.0, 0.35, fr)
+        a *= (t * lip * (0.92 + 0.12 * hash2(X * 2, Y * 2, seed + 1)))[:, None]
+    elif mat == "gravel":
+        a *= (0.82 + 0.3 * hash2(X * 1.3, Z * 1.3, seed) * 0.6 + 0.12 * fbm(X / 20, Z / 20, 2, seed))[:, None]
+    elif mat == "glass":
+        y0, y1 = par[:, 0], par[:, 1]
+        t = np.clip((Y - y0) / np.maximum(y1 - y0, 1e-3), 0, 1)
+        sky = np.array([0.55, 0.65, 0.78])
+        refl = (0.15 + 0.55 * t ** 1.5)[:, None]
+        streak = (np.abs(((X - Y * 0.8) % 30) - 15) < 2.5)[:, None] * 0.12
+        a = col * (1 - refl) + sky * (refl + streak)
+        a *= 0.85
+        spec[:] = 0.6
+    elif mat == "leaf":
+        s0 = par[:, 6]
+        n1 = vnoise(sx / 2.2, sy / 2.2, seed + 5)
+        n2 = vnoise(sx / 5.5 + s0 * 3, sy / 5.5, seed + 7)
+        clump = smooth(0.3, 0.8, n2)
+        a *= (0.62 + 0.42 * n1 * 0.6 + 0.4 * clump)[:, None]
+        hue = vnoise(sx / 40 + s0, sy / 40, seed + 9)
+        a[:, 0] *= 0.9 + 0.25 * hue
+        g1 = vnoise(sx / 3.0 + 9.1, sy / 3.0, seed + 11) - 0.5
+        g2 = vnoise(sx / 3.0, sy / 3.0 + 4.7, seed + 13) - 0.5
+        dn = np.stack([g1 * 1.1, g2 * 0.3, g2 * 1.1], -1)
+    elif mat == "bark":
+        a *= (0.75 + 0.35 * vnoise(np.arctan2(Z - par[:, 2], X - par[:, 0]) * 6, Y / 6, seed))[:, None]
+    elif mat == "wood":
+        a *= (0.85 + 0.2 * vnoise(X * 1.5 + Z * 1.5, Y / 8, seed))[:, None]
+    elif mat == "door":
+        u = (X % 15) / 15
+        panel = ((np.abs(u - 0.5) > 0.38) | (((Y % 10) / 10) < 0.12))
+        a = np.where(panel[:, None], a * 0.8, a)
+        spec[:] = 0.1
+    elif mat == "garage":
+        groove = ((Y % 9) < 0.9)
+        a = np.where(groove[:, None], a * 0.65, a)
+        spec[:] = 0.1
+    elif mat == "shutter":
+        slat = ((Y % 2.2) < 0.7)
+        a = np.where(slat[:, None], a * 0.7, a)
+    elif mat == "awning":
+        stripe = ((X % 12) < 6)
+        a = np.where(stripe[:, None], a, np.array([0.92, 0.90, 0.85]))
+    elif mat == "vent":
+        g = ((X % 2.5) < 0.9) & (np.abs(N[:, 1]) < 0.5)
+        a = np.where(g[:, None], a * 0.6, a)
+        spec[:] = 0.2
+    elif mat == "metal":
+        spec[:] = 0.35
+    elif mat == "carpaint":
+        spec[:] = 0.9
+        a *= (0.97 + 0.04 * vnoise(X, Y, seed))[:, None]
+    elif mat == "paint":
+        a *= (0.96 + 0.06 * vnoise(X / 2, Y / 2 + Z, seed))[:, None]
+        spec[:] = 0.08
+    elif mat == "concrete":
+        a *= (0.9 + 0.14 * fbm(X / 4, (Y + Z) / 4, 3, seed))[:, None]
+    elif mat == "sign":
+        img = sc.images[int(par[0, 4])]
+        u = np.clip((X - par[:, 0]) / par[:, 2], 0, 0.999)
+        v = np.clip((par[:, 1] - Y) / par[:, 3], 0, 0.999)
+        a = img[(v * img.shape[0]).astype(int), (u * img.shape[1]).astype(int)]
+    return a, dn, spec
+
+
+def render(sc, plan, K, exclude=(), ground=None):
+    """Render the scene; returns (rgb float (H2, W2, 3), object id map)."""
+    W, H = plan["size"]
+    W2, H2 = W * K, H * K
+    seed = plan.get("seed", 1)
+    V = np.array(sc.v, np.float64)
+    keep = np.array([sc.objects[o]["group"] not in exclude for o in sc.oid], bool)
+    tids = np.nonzero(keep)[0]
+    sx, sy, d = _project(V, K)
+
+    T = Target(W2, H2)
+    T.depth[:] = ((np.arange(H2, dtype=np.float32) + 0.5) / K)[:, None]   # the ground plane
+    xy = np.stack([sx, sy], -1)
+    # Draw far to near, so the z test mostly passes once (faster) - any order is correct.
+    order = tids[np.argsort(d[tids].mean(1))]
+    for i in order:
+        T.draw(xy[i], d[i], i)
+
+    ids = T.ids
+    obj = ids >= 0
+    py, px = np.nonzero(obj)
+    sxp, syp = px + 0.5, py + 0.5
+    dp = T.depth[obj].astype(np.float64)
+    Zp = (R2 * syp / K + R2 * dp) / 2
+    Yp = (R2 * dp - R2 * syp / K) / 2
+    Xp = sxp / K
+    P = np.stack([Xp, Yp, Zp], -1)
+    tid = ids[obj]
+
+    # Normals.
+    tv = V[tid]
+    fn = np.cross(tv[:, 1] - tv[:, 0], tv[:, 2] - tv[:, 0])
+    fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-12)
+    flip = (fn @ VIEW) < 0
+    fn[flip] *= -1
+    kind = np.array(sc.kind, np.int8)[tid]
+    par = np.array(sc.par, np.float64)[tid]
+    N = fn.copy()
+    k1 = kind == 1
+    if k1.any():
+        c, r = par[k1, 0:3], par[k1, 3:6]
+        N[k1] = (P[k1] - c) / (r * r)
+    k3 = kind == 3
+    if k3.any():
+        b, ax = par[k3, 0:3], par[k3, 3:6]
+        rel = P[k3] - b
+        N[k3] = rel - (rel * ax).sum(1, keepdims=True) * ax
+    k4 = kind == 4
+    if k4.any():
+        axis, qc, yc, a, bb = par[k4, 0], par[k4, 1], par[k4, 2], par[k4, 3], par[k4, 4]
+        q = np.where(axis == 0, P[k4, 2], P[k4, 0])
+        nq = (q - qc) / (a * a)
+        ny = np.maximum(P[k4, 1] - yc, 0) / (bb * bb)
+        N4 = np.zeros((k4.sum(), 3))
+        N4[:, 1] = ny
+        N4[:, 2] = np.where(axis == 0, nq, 0)
+        N4[:, 0] = np.where(axis == 0, 0, nq)
+        N[k4] = N4
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+
+    # Albedo per material.
+    cols = np.array(sc.col, np.float64)[tid]
+    mats = np.array(sc.mat)[tid]
+    alb = np.zeros_like(cols)
+    spec = np.zeros(len(tid))
+    for m in np.unique(mats):
+        s = mats == m
+        a, dn, sp = material_albedo(m, P[s], N[s], cols[s], par[s], sxp[s], syp[s], sc, seed)
+        alb[s] = a
+        spec[s] = sp
+        if dn is not None:
+            nn = N[s] + dn
+            N[s] = nn / np.linalg.norm(nn, axis=1, keepdims=True)
+    leaf = mats == "leaf"
+
+    # All pixels: ground and objects.
+    img_alb = ground.copy() if ground is not None else np.full((H2, W2, 3), 0.4, np.float32)
+    img_alb[obj] = alb
+    allN = np.zeros((H2, W2, 3), np.float32)
+    allN[..., 1] = 1.0
+    allN[obj] = N
+    allP = np.zeros((H2, W2, 3), np.float32)
+    gyy, gxx = np.mgrid[0:H2, 0:W2]
+    allP[..., 0] = (gxx + 0.5) / K
+    allP[..., 2] = R2 * (gyy + 0.5) / K
+    allP[obj] = P
+
+    # Shadow map, looking down the sun.
+    u = norm(np.cross([0, 0, 1.0], SUN))
+    v = np.cross(SUN, u)
+    SM = 1.2      # shadow pixels per unit
+    allPf = allP.reshape(-1, 3)
+    su_all, sv_all = allPf @ u, allPf @ v
+    u0, v0 = su_all.min() - 4, sv_all.min() - 4
+    sw = int((su_all.max() - u0) * SM) + 8
+    sh = int((sv_all.max() - v0) * SM) + 8
+    ST = Target(sw, sh)
+    Vs = np.stack([(V @ u - u0) * SM, (V @ v - v0) * SM], -1)
+    Vd = V @ SUN
+    for i in tids:
+        ST.draw(Vs[i], Vd[i], i)
+    pu = (su_all - u0) * SM
+    pv = (sv_all - v0) * SM
+    pd = allPf @ SUN
+    lit = np.zeros(len(pu), np.float32)
+    taps = [(-1.0, -1.0), (0, -1.2), (1.0, -1.0), (-1.2, 0), (0, 0), (1.2, 0), (-1.0, 1.0), (0, 1.2), (1.0, 1.0)]
+    own = np.full(H2 * W2, -2, np.int64)
+    own[obj.reshape(-1)] = tid
+    for du, dv in taps:
+        iu = np.clip((pu + du * 1.3).astype(int), 0, sw - 1)
+        iv = np.clip((pv + dv * 1.3).astype(int), 0, sh - 1)
+        occ = ST.depth[iv, iu]
+        bias = 1.8
+        lit += (pd >= occ - bias) | (ST.ids[iv, iu] == own)
+    lit /= len(taps)
+    lit = lit.reshape(H2, W2)
+
+    # Contact shadows: ground near objects, and object bases.
+    foot = np.zeros((H2, W2), np.float32)
+    low = obj.copy()
+    low[obj] = P[:, 1] < 6
+    lp = np.nonzero(low)
+    if len(lp[0]):
+        Pl = allP[lp]
+        fy = np.clip((Pl[:, 2] / R2 * K).astype(int), 0, H2 - 1)
+        fx = np.clip((Pl[:, 0] * K).astype(int), 0, W2 - 1)
+        foot[fy, fx] = 1.0
+    fim = Image.fromarray((foot * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))
+    fim = fim.filter(ImageFilter.GaussianBlur(4 * K))
+    ao = 1.0 - 0.55 * np.clip(np.asarray(fim, np.float32) / 255.0 * 2.2, 0, 1)
+    ao[obj] = np.clip(0.55 + 0.45 * np.clip(P[:, 1] / 14.0, 0, 1), 0, 1)
+    lk = leaf & (kind == 1)
+    if lk.any():
+        # Leaves deep inside a clump are darker.
+        lp2 = obj.copy()
+        lp2[obj] = lk
+        c = par[lk, 0:3]
+        r = par[lk, 3:6]
+        rad = np.linalg.norm((P[lk] - c) / r, axis=1)
+        ao[lp2] *= np.clip(0.55 + 0.5 * rad, 0.5, 1.0)
+
+    ndl = np.clip((allN * SUN).sum(-1), 0, 1)
+    sky = 0.55 + 0.45 * allN[..., 1]
+    light = SUN_COL * (ndl * lit)[..., None] * 0.95 + SKY_COL * (sky * ao)[..., None] * 0.75
+    rgb = img_alb * light
+    spc = np.zeros((H2, W2), np.float32)
+    spc[obj] = spec
+    nh = np.clip((allN * HALF).sum(-1), 0, 1)
+    rgb += (spc * nh ** 40 * lit)[..., None] * 0.9
+    # A touch of atmospheric warmth and contrast.
+    rgb = np.clip(rgb, 0, 1) ** 0.95
+
+    # Smooth object edges.
+    ids2 = ids
+    edge = np.zeros((H2, W2), bool)
+    edge[:, 1:] |= ids2[:, 1:] != ids2[:, :-1]
+    edge[1:, :] |= ids2[1:, :] != ids2[:-1, :]
+    oid_map = np.full((H2, W2), -1, np.int32)
+    oid_arr = np.array(sc.oid, np.int32)
+    oid_map[obj] = oid_arr[tid]
+    oedge = np.zeros((H2, W2), bool)
+    oedge[:, 1:] |= oid_map[:, 1:] != oid_map[:, :-1]
+    oedge[1:, :] |= oid_map[1:, :] != oid_map[:-1, :]
+    if oedge.any():
+        blur = np.asarray(Image.fromarray((rgb * 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(1)),
+                          np.float32) / 255.0
+        rgb[oedge] = rgb[oedge] * 0.5 + blur[oedge] * 0.5
+    return rgb.astype(np.float32), oid_map
+
+
+# ---------------------------------------------------------------------------
+# Palette reduction
+
+def to_palette(rgb):
+    """RGB float (h, w, 3) -> master palette indices (never 0), lightly
+    dithered so gradients don't band."""
+    h, w, _ = rgb.shape
+    pal = np.array(palette.PALETTE, np.float32) / 255.0
+    usable = np.arange(1, 256)
+    bayer = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], np.float32) / 16.0 - 0.47
+    dith = np.tile(bayer, (h // 4 + 1, w // 4 + 1))[:h, :w] * 0.035
+    src = np.clip(rgb + dith[..., None], 0, 1).reshape(-1, 3)
+    # Perceptual-ish weights.
+    wts = np.array([3.0, 4.0, 2.0], np.float32)
+    pw = pal[usable] * np.sqrt(wts)
+    out = np.empty(len(src), np.uint8)
+    step = 200000
+    pn = (pw * pw).sum(1)
+    for i in range(0, len(src), step):
+        s = src[i:i + step] * np.sqrt(wts)
+        dd = pn[None, :] - 2 * s @ pw.T
+        out[i:i + step] = usable[np.argmin(dd, 1)]
+    return out.reshape(h, w)
+
+
+def downsample(rgb, K):
+    h, w, _ = rgb.shape
+    return rgb.reshape(h // K, K, w // K, K, 3).mean((1, 3))
+
+
+# ---------------------------------------------------------------------------
+
+def build_scene(plan, c_attr):
+    W, H = plan["size"]
+    sc = Scene(W, H, plan.get("seed", 1))
+    build_border(sc, W, H)
+    for b in plan.get("buildings", []):
+        build_house(sc, b)
+    for i, t in enumerate(plan.get("trees", [])):
+        build_tree(sc, t, 1000 + i * 37)
+    for hd in plan.get("hedges", []):
+        build_hedge(sc, hd)
+    for f in plan.get("fences", []):
+        build_fence(sc, f)
+    for i, car in enumerate(plan.get("cars", [])):
+        build_car(sc, car, i)
+    for l in plan.get("lights", []):
+        build_lamp(sc, l)
+    build_props(sc, plan, c_attr)
+    return sc

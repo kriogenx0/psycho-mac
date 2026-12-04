@@ -32,53 +32,180 @@ HAND_TO_WEAPON = tr(0, -0.35, 0) @ np.array([[0, 1, 0, 0], [-1, 0, 0, 0], [0, 0,
 
 
 def body_mesh(look):
-    """Build the mesh for a look (see FAMILIES)."""
-    m = Mesh()
+    """Build the smooth skinned mesh for a look (see FAMILIES)."""
+    from body import Ring as R, SkinMesh
+    m = SkinMesh(SKELETON)
     w = look.get("build", 1.0)           # width scale
-    # Torso and hips.
-    m.box("spine", (-0.72 * w, 0.0, -1.2 * w), (0.72 * w, 3.15, 1.2 * w), "shirt", taper=0.92)
-    m.box("pelvis", (-0.68 * w, -0.65, -1.02 * w), (0.68 * w, 0.35, 1.02 * w), "pants")
-    if look.get("belt"):
-        m.box("pelvis", (-0.72 * w, 0.2, -1.06 * w), (0.72 * w, 0.45, 1.06 * w), "belt")
-    if look.get("vest"):
-        m.box("spine", (-0.8 * w, 0.6, -1.25 * w), (0.8 * w, 2.9, 1.25 * w), "vest")
-    # Head and hair / hat.
-    m.box("head", (-0.72, 0.0, -0.62), (0.78, 1.55, 0.62), "skin")
-    m.box("head", (0.70, 0.75, -0.42), (0.80, 0.95, 0.42), "eyes")
+    hair = look.get("hair", "short")
     hat = look.get("hat")
-    if hat == "cap":
-        m.box("head", (-0.78, 1.3, -0.68), (0.8, 1.75, 0.68), "hat")
-        m.box("head", (0.6, 1.3, -0.55), (1.35, 1.42, 0.55), "hat")
-    elif hat == "helmet":
-        m.box("head", (-0.85, 1.0, -0.74), (0.85, 1.85, 0.74), "hat")
-    elif hat == "hardhat":
-        m.box("head", (-0.95, 1.35, -0.85), (1.05, 1.5, 0.85), "hat")
-        m.box("head", (-0.75, 1.5, -0.65), (0.8, 1.95, 0.65), "hat")
-    elif hat == "bandana":
-        m.box("head", (-0.76, 1.2, -0.66), (0.8, 1.7, 0.66), "hat")
-    else:
-        hair = look.get("hair", "short")
-        if hair == "long":
-            m.box("head", (-0.8, 0.2, -0.7), (0.1, 1.75, 0.7), "hair")
-            m.box("head", (-0.76, 1.35, -0.66), (0.8, 1.72, 0.66), "hair")
-        elif hair == "bald":
-            pass
-        else:
-            m.box("head", (-0.76, 1.3, -0.66), (0.8, 1.68, 0.66), "hair")
-    # Arms.
-    for side in ("r", "l"):
-        m.box("shoulder_" + side, (-0.42, -2.0, -0.4), (0.42, 0.25, 0.4), "sleeve", taper=0.85)
-        m.box("elbow_" + side, (-0.34, -1.85, -0.33), (0.34, 0.0, 0.33), "forearm", taper=0.9)
-        m.box("hand_" + side, (-0.28, -0.6, -0.25), (0.3, 0.0, 0.25), "skin")
-    # Legs.
     skirt = look.get("skirt")
-    for side in ("r", "l"):
-        m.box("hip_" + side, (-0.5, -2.3, -0.46), (0.5, 0.1, 0.46), "skirt" if skirt else "pants", taper=0.85)
-        m.box("knee_" + side, (-0.4, -2.2, -0.38), (0.4, 0.0, 0.38), "legs" if skirt else "pants", taper=0.9)
-        m.box("ankle_" + side, (-0.38, -0.4, -0.36), (1.05, 0.15, 0.36), "shoes")
+
+    def W(**kw):
+        return kw
+
+    # Torso: hips to shoulders, squared a little.  Short sleeved shirts end
+    # at the waist; the belt band covers the join.
+    def torso_mat(i, a, c):
+        return "pants" if c[1] < 5.05 else "shirt"
+    torso = [
+        R((0.0, 4.35, 0), (0.50 * w, 0.78 * w), W(pelvis=1), "pants"),
+        R((0.0, 4.75, 0), (0.60 * w, 0.98 * w), W(pelvis=1), "pants"),
+        R((0.0, 5.35, 0), (0.56 * w, 0.92 * w), W(pelvis=0.5, spine=0.5)),
+        R((0.03, 6.35, 0), (0.60 * w, 1.0 * w), W(spine=1)),
+        R((0.06, 7.35, 0), (0.68 * w, 1.12 * w), W(spine=1)),
+        R((0.02, 8.0, 0), (0.58 * w, 1.22 * w), W(spine=1)),
+        R((0.0, 8.38, 0), (0.40 * w, 0.75 * w), W(spine=1, neck=0.3)),
+    ]
+    m.loft(torso, 10, torso_mat, power=2.6)
+    # Collar and neck.
+    m.loft([R((0.02, 8.25, 0), (0.36, 0.42), W(spine=1)),
+            R((0.02, 8.48, 0), (0.33, 0.38), W(spine=0.6, neck=0.4))], 8, "shirt", cap0=False, cap1=False)
+    m.loft([R((0.04, 8.3, 0), (0.25, 0.27), W(neck=1)),
+            R((0.06, 8.95, 0), (0.25, 0.26), W(neck=0.4, head=0.6))], 6, "skin", cap0=False, cap1=False)
+
+    # Head: chin to crown.  Faces are picked out by where each face sits:
+    # a dark band for brows and eyes, a darker mouth.
+    def head_mat(i, a, c):
+        x, y, z = c
+        if x > 0.32 and 9.48 < y < 9.72 and 0.08 < abs(z) < 0.42:
+            return "eyes"
+        if x > 0.3 and 9.04 < y < 9.2 and abs(z) < 0.22:
+            return "mouth"
+        return "skin"
+    head = [
+        R((0.20, 8.74, 0), (0.24, 0.24), W(head=1)),
+        R((0.10, 8.98, 0), (0.48, 0.42), W(head=1)),
+        R((0.04, 9.3, 0), (0.60, 0.52), W(head=1)),
+        R((0.02, 9.62, 0), (0.63, 0.55), W(head=1)),
+        R((-0.02, 9.95, 0), (0.58, 0.51), W(head=1)),
+        R((-0.04, 10.2, 0), (0.40, 0.36), W(head=1)),
+        R((-0.04, 10.3, 0), (0.15, 0.14), W(head=1)),
+    ]
+    m.loft(head, 10, head_mat, power=2.2)
+    # Nose: a small wedge.
+    a = m.vert((0.62, 9.62, 0.0), W(head=1))
+    b = m.vert((0.62, 9.36, 0.11), W(head=1))
+    c = m.vert((0.62, 9.36, -0.11), W(head=1))
+    d = m.vert((0.80, 9.38, 0.0), W(head=1))
+    ref = (0.5, 9.45, 0)
+    m.tri(a, b, d, "skin", ref)
+    m.tri(a, d, c, "skin", ref)
+    m.tri(b, c, d, "skin", ref)
+    # Ears.
+    for s in (1, -1):
+        m.loft([R((-0.02, 9.32, s * 0.5), (0.13, 0.06), W(head=1)),
+                R((-0.04, 9.68, s * 0.52), (0.14, 0.06), W(head=1))], 4, "skin")
+
+    # Hair or headwear.
+    if hat == "cap":
+        m.loft([R((-0.04, 9.82, 0), (0.67, 0.6), W(head=1)),
+                R((-0.06, 10.2, 0), (0.62, 0.56), W(head=1)),
+                R((-0.08, 10.42, 0), (0.42, 0.38), W(head=1))], 10, "hat", power=2.2, cap0=False)
+        m.loft([R((0.35, 9.86, 0), (0.035, 0.5), W(head=1)),
+                R((1.12, 9.8, 0), (0.03, 0.42), W(head=1))], 8, "hat", axis="x")
+        m.loft([R((-0.1, 9.35, 0), (0.62, 0.56), W(head=1)),
+                R((-0.06, 9.84, 0), (0.66, 0.59), W(head=1))], 10,
+               lambda i, a, c: "hair" if c[0] < 0.25 else "skin", power=2.2, cap0=False, cap1=False)
+    elif hat == "helmet":
+        m.loft([R((-0.06, 9.35, 0), (0.76, 0.68), W(head=1)),
+                R((-0.04, 9.9, 0), (0.78, 0.7), W(head=1)),
+                R((-0.06, 10.35, 0), (0.6, 0.54), W(head=1)),
+                R((-0.08, 10.56, 0), (0.25, 0.22), W(head=1))], 10,
+               lambda i, a, c: "skin" if (c[0] > 0.45 and c[1] < 9.85) else "hat", power=2.2, cap0=False)
+    elif hat == "hardhat":
+        m.loft([R((0.0, 9.88, 0), (0.95, 0.82), W(head=1)),
+                R((0.0, 9.96, 0), (0.95, 0.82), W(head=1)),
+                R((-0.02, 10.02, 0), (0.68, 0.6), W(head=1)),
+                R((-0.04, 10.38, 0), (0.6, 0.53), W(head=1)),
+                R((-0.05, 10.58, 0), (0.3, 0.27), W(head=1))], 10, "hat", power=2.2)
+    elif hat == "bandana":
+        m.loft([R((-0.03, 9.78, 0), (0.66, 0.58), W(head=1)),
+                R((-0.04, 10.08, 0), (0.62, 0.55), W(head=1)),
+                R((-0.05, 10.33, 0), (0.38, 0.34), W(head=1))], 10, "hat", power=2.2, cap0=False)
+        m.loft([R((-0.6, 9.86, 0), (0.12, 0.1), W(head=1)),
+                R((-0.9, 9.6, 0.1), (0.1, 0.08), W(head=1))], 4, "hat")
+    elif hair != "bald":
+        hl = 9.72 if hair != "long" else 9.78
+        m.loft([R((-0.12, 9.05, 0), (0.56, 0.57), W(head=1)),
+                R((-0.06, hl, 0), (0.66, 0.59), W(head=1)),
+                R((-0.04, 10.08, 0), (0.62, 0.56), W(head=1)),
+                R((-0.04, 10.3, 0), (0.44, 0.40), W(head=1)),
+                R((-0.04, 10.4, 0), (0.15, 0.14), W(head=1))], 10,
+               lambda i, a, c: "skin" if (i == 0 and c[0] > 0.1) else "hair", power=2.2, cap0=False)
+        if hair == "long":
+            m.loft([R((-0.4, 8.35, 0), (0.28, 0.6), W(head=0.6, spine=0.4)),
+                    R((-0.34, 9.1, 0), (0.36, 0.62), W(head=1)),
+                    R((-0.2, 9.9, 0), (0.48, 0.62), W(head=1))], 8, "hair", power=2.4)
+
+    # Arms: shoulder ball, upper arm, forearm, hand.
+    def arm_mat(i, a, c):
+        return "sleeve" if c[1] > 6.55 else "forearm"
+    for s, sd in ((1, "r"), (-1, "l")):
+        sh, el, ha = "shoulder_" + sd, "elbow_" + sd, "hand_" + sd
+        z = s * 1.42
+        m.loft([
+            R((0.0, 8.42, z * 0.92), (0.30, 0.30), W(spine=0.5, **{sh: 0.5})),
+            R((0.0, 8.05, z), (0.40, 0.38), {sh: 1}),
+            R((0.0, 7.2, z), (0.34, 0.31), {sh: 1}),
+            R((0.0, 6.35, z), (0.29, 0.27), {sh: 0.65, el: 0.35}),
+            R((0.0, 5.9, z), (0.27, 0.26), {sh: 0.3, el: 0.7}),
+            R((0.03, 5.2, z), (0.27, 0.25), {el: 1}),
+            R((0.0, 4.45, z), (0.19, 0.17), {el: 0.5, ha: 0.5}),
+        ], 7, arm_mat, power=2.2)
+        m.loft([
+            R((0.0, 4.5, z), (0.18, 0.15), {ha: 1}),
+            R((0.04, 4.0, z), (0.22, 0.12), {ha: 1}),
+            R((0.06, 3.65, z), (0.16, 0.10), {ha: 1}),
+        ], 6, "skin", power=2.4)
+
+    # Legs.
+    leg_mat = "legs" if skirt else "pants"
+    for s, sd in ((1, "r"), (-1, "l")):
+        hp, kn, an = "hip_" + sd, "knee_" + sd, "ankle_" + sd
+        z = s * 0.56
+        m.loft([
+            R((0.0, 4.85, z * 0.9), (0.5, 0.46), {"pelvis": 0.7, hp: 0.3}, None if not skirt else "pants"),
+            R((0.02, 4.1, z), (0.48, 0.44), {"pelvis": 0.15, hp: 0.85}),
+            R((0.03, 3.3, z), (0.40, 0.37), {hp: 1}),
+            R((0.04, 2.75, z), (0.33, 0.31), {hp: 0.65, kn: 0.35}),
+            R((0.03, 2.4, z), (0.32, 0.3), {hp: 0.3, kn: 0.7}),
+            R((-0.04, 1.75, z), (0.33, 0.29), {kn: 1}),
+            R((0.0, 0.85, z), (0.23, 0.22), {kn: 0.85, an: 0.15}),
+            R((0.0, 0.42, z), (0.21, 0.2), {kn: 0.3, an: 0.7}),
+        ], 7, (lambda i, a, c: "pants" if c[1] > 3.2 else "legs") if skirt else leg_mat, power=2.2,
+            cap0=False)
+        # Shoe, along x.
+        m.loft([
+            R((-0.34, 0.24, z), (0.2, 0.2), {an: 1}),
+            R((-0.05, 0.27, z), (0.26, 0.24), {an: 1}),
+            R((0.45, 0.19, z), (0.19, 0.25), {an: 1}),
+            R((0.88, 0.14, z), (0.13, 0.2), {an: 1}),
+            R((1.0, 0.13, z), (0.08, 0.12), {an: 1}),
+        ], 8, "shoes", axis="x", power=2.6)
+
+    if skirt:
+        def skirt_w(p):
+            side = "hip_r" if p[2] > 0 else "hip_l"
+            return {"pelvis": 0.45, side: 0.55}
+        m.loft([R((0.0, 5.4, 0), (0.6 * w, 0.95 * w), W(pelvis=0.5, spine=0.5)),
+                R((0.0, 4.6, 0), (0.72 * w, 1.1 * w), W(pelvis=1)),
+                R((0.02, 3.45, 0), (0.88 * w, 1.25 * w), skirt_w)], 10, "skirt", power=2.4, cap0=False)
+    if look.get("belt"):
+        m.loft([R((0.0, 5.0, 0), (0.6 * w, 0.99 * w), W(pelvis=0.8, spine=0.2)),
+                R((0.0, 5.32, 0), (0.6 * w, 0.95 * w), W(pelvis=0.5, spine=0.5))], 10,
+               lambda i, a, c: "buckle" if (c[0] > 0.5 and abs(c[2]) < 0.2) else "belt",
+               power=2.6, cap0=False, cap1=False)
+    if look.get("vest"):
+        m.loft([R((0.0, 5.45, 0), (0.62 * w, 0.97 * w), W(pelvis=0.4, spine=0.6)),
+                R((0.04, 6.4, 0), (0.67 * w, 1.06 * w), W(spine=1)),
+                R((0.07, 7.4, 0), (0.75 * w, 1.17 * w), W(spine=1)),
+                R((0.03, 8.0, 0), (0.64 * w, 1.0 * w), W(spine=1))], 10, "vest", power=2.8,
+               cap0=False, cap1=False)
     if look.get("backpack"):
-        m.box("spine", (-1.45, 0.5, -0.9), (-0.72, 2.8, 0.9), "pack")
-    return m
+        m.loft([R((-1.0, 5.9, 0), (0.36, 0.78), W(spine=1)),
+                R((-1.05, 6.9, 0), (0.42, 0.85), W(spine=1)),
+                R((-0.98, 7.85, 0), (0.34, 0.75), W(spine=1))], 8, "pack", power=3.0)
+    return m.finish()
 
 
 def materials(look, scheme):
@@ -86,7 +213,9 @@ def materials(look, scheme):
     pal = look["schemes"][scheme % len(look["schemes"])]
     mats = {
         "skin": (pal.get("skin", "skin"), pal.get("skin_shade", 9)),
-        "eyes": ("gray", 1),
+        "eyes": (pal.get("skin", "skin"), pal.get("skin_shade", 9) - 6),
+        "mouth": (pal.get("skin", "skin"), pal.get("skin_shade", 9) - 3),
+        "buckle": ("glow", 9),
         "hair": (pal.get("hair", "dirt"), pal.get("hair_shade", 3)),
         "shirt": (pal["shirt"], pal.get("shirt_shade", 8)),
         "sleeve": (pal.get("sleeve", pal["shirt"]), pal.get("shirt_shade", 8) - 1),

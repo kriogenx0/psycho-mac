@@ -57,7 +57,7 @@ def render_clip(mesh, colors, clip, rigid_names, event_name, tmp, out_base, extr
     for i in range(frames):
         t = i / frames
         world = humans.SKELETON.world(posefn(t))
-        pts = skin(mesh, world)
+        pts = mesh.pose(world) if hasattr(mesh, "pose") else skin(mesh, world)
         pts_list.append(pts)
         bnds.append(bounds(pts))
         for n, m in rigid_transforms(world, rigid_names).items():

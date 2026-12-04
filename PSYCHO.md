@@ -83,10 +83,18 @@ same build and serves it with nginx; that is how psycho.danceparty.games is depl
 - `psycho-defaults.ini` is embedded at `/defaults/POSTAL.INI` and copied into `/game` if the
   player's folder has none.
 
-## AI-enhanced level art
+## HD level art
 
-Display > Level art switches between the original art and "AI enhanced"
-(the default when the art is available).
+Display > Level art switches between the 8-bit art and "HD" (the default
+when the art is available).
+
+- Psycho's own levels: `tools/forge/scene.py` renders each level as a lit 3D
+  scene at 2x (see tools/forge/README.md). The forge writes the full-colour
+  render to `data/hd/` (`<hood>.webp`, `<hood>.idx.gz`, `manifest.json`), and
+  the Dockerfile serves it next to the data pack. The engine's own 8-bit
+  background is the same render reduced to the palette, so the two match.
+- The private pack (`PSYCHO_DATA_SOURCE=private`) uses AI-upscaled art
+  instead, built as below.
 
 - `tools/ai-art/build_hd_pack.py` composites each level's background with its
   static layers (buildings, trees, cars: the `.say` sprites), upscales it 4x

@@ -27,8 +27,8 @@ start a level straight from boot with `-level res/levels/single/maple.rlm`.
 | fonts | `fonts.py` | `res/fonts/*.fnt` from the vendored DejaVu font (`fontsrc/`) |
 | titles | `titles.py` | title cards and loading-screen backgrounds |
 | menus | `menus.py`, `gui.cpp` | menu backgrounds, bullet, sliders, check boxes and text fields (`menu/*.gui`) |
-| hoods | `hoods.py`, `maps.py`, `palette.py` | 2D background, layer sprites, `.mp1` terrain and `.mp2` layer maps, light tables, transparency tables |
-| models | `models.py`, `humans.py`, `props.py`, `rig.py` | low-poly 3D characters (all person types and skins), weapons, pickups, projectiles |
+| hoods | `hoods.py`, `scene.py`, `raster.py`, `maps.py`, `palette.py` | 2D background, layer sprites, `.mp1` terrain and `.mp2` layer maps, light tables, transparency tables, HD art in `hd/` |
+| models | `models.py`, `humans.py`, `body.py`, `props.py`, `rig.py` | smooth skinned 3D characters (all person types and skins), weapons, pickups, projectiles |
 | sprites | `sprites.py` | explosions, fire, smoke, blood, shadows, editor icons |
 | realms | `realms.py` | `.rlm` levels, `postal_plus_realms.ini`, `res/logics/*.lgk` |
 
@@ -38,6 +38,18 @@ start a level straight from boot with `-level res/levels/single/maple.rlm`.
   `psycho-forge` tool (`tools/forge/*.cpp`, linked against the engine) turns
   those into engine formats with the engine's own classes, so the files
   always match what the loader expects.
+- Level art: `scene.py` builds each plan as 3D geometry (walls with siding
+  or brick, windows, doors, hip roofs, shop fronts, trees, hedges, fences,
+  cars, lamp posts, street furniture), rasterises it with `raster.py` in the
+  engine's 45 degree view at 2x and lights it per pixel: sun with shadow-map
+  shadows, sky light, contact shadows and procedural materials. The ground
+  (grass, asphalt, walks, curbs, markings) is painted procedurally. The 2x
+  render is the HD art (`hd/`, served as `data/hd/`); halved and reduced to
+  the palette it is the background and occluder layer the engine uses.
+  Small props in `maps.py` (`props`) also become solid ground.
+- People: `body.py` lofts each body part from rings and skins every vertex
+  to one or two bones (so joints bend smoothly), with lighting baked into
+  each triangle's colour. `humans.py` holds the shapes, looks and clips.
 - Levels: `maps.py` describes each neighborhood (roads, buildings, trees,
   cars, player and enemy spots). `realms.py` lays a navigation network of
   bouys over walkable ground, moves placements onto walkable spots and writes

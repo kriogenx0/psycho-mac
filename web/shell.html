@@ -173,7 +173,7 @@
   </div>
   <div class="opt" data-art hidden><span>Level art</span>
     <div class="seg" data-key="art">
-      <button data-v="ai">AI enhanced</button><button data-v="original">Original</button>
+      <button data-v="ai">HD</button><button data-v="original">Original</button>
     </div>
   </div>
   <p class="hint" data-hint></p>
@@ -250,7 +250,7 @@
         });
       });
       var hint = SCALING_HINT[display.scaling];
-      // The Level art row appears once the private pack has upscaled art.
+      // The Level art row appears once HD level art (data/hd/) is available.
       root.querySelector('[data-art]').hidden = !(window.Module && Module.psychoHDAvailable);
       root.querySelector('[data-cam]').hidden = display.view !== '3d';
       if (lastKey === 'view') hint = display.view === '3d'
@@ -263,8 +263,8 @@
         ? 'Chase: the camera follows behind you and turns with you. With mouse aiming, hold the cursor near the left or right edge to turn.'
         : 'Classic: looks north like the original, tilted in 3D.';
       if (lastKey === 'art') hint = display.art === 'ai'
-        ? 'AI enhanced: level backgrounds upscaled 2x with Real-ESRGAN. Effects and blood stay original.'
-        : 'Original: the unenhanced level art.';
+        ? 'HD: full-colour level art at twice the resolution. Effects and blood stay original.'
+        : 'Original: the 8-bit level art.';
       if (lastKey === 'chars') hint = display.chars === 'hd'
         ? 'HD: people and their weapons drawn from their 3D models at 3x resolution, so they stay sharp and detailed.'
         : 'Original: characters drawn at the game\'s 480 lines, like everything else.';
