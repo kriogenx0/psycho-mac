@@ -604,32 +604,10 @@ def build_props(sc, plan, c_attr):
 # ---------------------------------------------------------------------------
 # Ground
 
-def paint_ground(plan, K):
-    """Ground albedo (H*K, W*K, 3) and a material map."""
-    W, H = plan["size"]
-    W2, H2 = W * K, H * K
-    yy, xx = np.mgrid[0:H2, 0:W2].astype(np.float32)
+def _paint_band(plan, K, seed, MAT, out, r0, W2):
+    yy, xx = np.mgrid[r0:r0 + MAT.shape[0], 0:W2].astype(np.float32)
     gx, gy = (xx + 0.5) / K, (yy + 0.5) / K
-    seed = plan.get("seed", 1)
-    MAT = np.zeros((H2, W2), np.uint8)      # 0 grass 1 road 2 walk 3 lot 4 path 5 bed 6 drive
-    def rect(r, v):
-        x0, y0, x1, y1 = r
-        MAT[int(y0 * K):int(y1 * K), int(x0 * K):int(x1 * K)] = v
-    for r in plan.get("paths", []):
-        rect(r["rect"], 4)
-    for r in plan.get("beds", []):
-        rect(r["rect"], 5)
-    for r in plan.get("drives", []):
-        rect(r["rect"], 6)
-    for r in plan.get("lots", []):
-        rect(r["rect"], 3)
-    for r in plan.get("roads", []):
-        rect(r["rect"], 1)
-    for r in plan.get("sidewalks", []):
-        rect(r["rect"], 2)
-    for r in plan.get("walks", []):
-        rect(r["rect"], 2)
-    out = np.zeros((H2, W2, 3), np.float32)
+    del yy, xx
 
     # Grass: patches of lighter and drier grass, blades, a few weeds.
     m = MAT == 0
@@ -696,21 +674,6 @@ def paint_ground(plan, K):
         c[sel] = cols[pick[sel]]
         out[m] = c
 
-    # Curbs: walks next to a road get a lit edge; the gutter is dark.
-    road = (MAT == 1) | (MAT == 3)
-    walk = (MAT == 2) | (MAT == 6)
-    def near(mask, r):
-        im = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2 * r + 1))
-        return np.asarray(im) > 0
-    curb = walk & near(road, 2 * K // 2 + 1)
-    out[curb] = out[curb] * 1.18
-    gutter = road & near(walk, K)
-    out[gutter] *= 0.55
-    gutter2 = road & near(walk, 3 * K) & ~gutter
-    out[gutter2] *= 0.85
-    edge = (MAT == 0) & near(walk | road, K)
-    out[edge] *= 0.78
-
     # Road markings: worn yellow centre dashes, white crossings and stalls.
     def paint(mask, colr):
         wear = fbm(gx[mask] / 3, gy[mask] / 3, 3, seed + 61)
@@ -749,6 +712,50 @@ def paint_ground(plan, K):
         ring = (d < 7) & (((gx + gy) % 2.5) < 1.0)
         out[ring] *= 0.8
         out[(d >= 7) & (d < 8)] *= 0.75
+
+
+def paint_ground(plan, K):
+    """Ground albedo (H*K, W*K, 3) and a material map."""
+    W, H = plan["size"]
+    W2, H2 = W * K, H * K
+    seed = plan.get("seed", 1)
+    MAT = np.zeros((H2, W2), np.uint8)      # 0 grass 1 road 2 walk 3 lot 4 path 5 bed 6 drive
+    def rect(r, v):
+        x0, y0, x1, y1 = r
+        MAT[int(y0 * K):int(y1 * K), int(x0 * K):int(x1 * K)] = v
+    for r in plan.get("paths", []):
+        rect(r["rect"], 4)
+    for r in plan.get("beds", []):
+        rect(r["rect"], 5)
+    for r in plan.get("drives", []):
+        rect(r["rect"], 6)
+    for r in plan.get("lots", []):
+        rect(r["rect"], 3)
+    for r in plan.get("roads", []):
+        rect(r["rect"], 1)
+    for r in plan.get("sidewalks", []):
+        rect(r["rect"], 2)
+    for r in plan.get("walks", []):
+        rect(r["rect"], 2)
+    # Curbs: walks next to a road get a lit edge; the gutter is dark.
+    road = (MAT == 1) | (MAT == 3)
+    walk = (MAT == 2) | (MAT == 6)
+    def near(mask, r):
+        im = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2 * r + 1))
+        return np.asarray(im) > 0
+    SHADE = np.ones((H2, W2), np.float32)
+    SHADE[walk & near(road, 2 * K // 2 + 1)] = 1.18
+    gutter = road & near(walk, K)
+    SHADE[gutter] = 0.55
+    SHADE[road & near(walk, 3 * K) & ~gutter] = 0.85
+    SHADE[(MAT == 0) & near(walk | road, K)] = 0.78
+    del road, walk, gutter
+    out = np.zeros((H2, W2, 3), np.float32)
+    band = 256
+    for r0 in range(0, H2, band):
+        r1 = min(H2, r0 + band)
+        _paint_band(plan, K, seed, MAT[r0:r1], out[r0:r1], r0, W2)
+        out[r0:r1] *= SHADE[r0:r1, :, None]
     return out, MAT
 
 
@@ -887,23 +894,22 @@ def render(sc, plan, K, exclude=(), ground=None):
     ids = T.ids
     obj = ids >= 0
     py, px = np.nonzero(obj)
-    sxp, syp = px + 0.5, py + 0.5
-    dp = T.depth[obj].astype(np.float64)
-    Zp = (R2 * syp / K + R2 * dp) / 2
-    Yp = (R2 * dp - R2 * syp / K) / 2
-    Xp = sxp / K
-    P = np.stack([Xp, Yp, Zp], -1)
+    sxp = (px + 0.5).astype(np.float32)
+    syp = (py + 0.5).astype(np.float32)
+    del px
+    dp = T.depth[obj].astype(np.float32)
+    P = np.stack([sxp / K, (R2 * dp - R2 * syp / K) / 2, (R2 * syp / K + R2 * dp) / 2], -1).astype(np.float32)
+    del dp
     tid = ids[obj]
+    T.b1 = T.b2 = None
 
-    # Normals.
-    tv = V[tid]
-    fn = np.cross(tv[:, 1] - tv[:, 0], tv[:, 2] - tv[:, 0])
-    fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-12)
-    flip = (fn @ VIEW) < 0
-    fn[flip] *= -1
+    # Normals: per triangle, or smooth for round shapes.
+    FN = np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0])
+    FN /= np.maximum(np.linalg.norm(FN, axis=1, keepdims=True), 1e-12)
+    FN[(FN @ VIEW) < 0] *= -1
+    N = FN[tid].astype(np.float32)
     kind = np.array(sc.kind, np.int8)[tid]
-    par = np.array(sc.par, np.float64)[tid]
-    N = fn.copy()
+    par = np.array(sc.par, np.float32)[tid]
     k1 = kind == 1
     if k1.any():
         c, r = par[k1, 0:3], par[k1, 3:6]
@@ -919,7 +925,7 @@ def render(sc, plan, K, exclude=(), ground=None):
         q = np.where(axis == 0, P[k4, 2], P[k4, 0])
         nq = (q - qc) / (a * a)
         ny = np.maximum(P[k4, 1] - yc, 0) / (bb * bb)
-        N4 = np.zeros((k4.sum(), 3))
+        N4 = np.zeros((int(k4.sum()), 3), np.float32)
         N4[:, 1] = ny
         N4[:, 2] = np.where(axis == 0, nq, 0)
         N4[:, 0] = np.where(axis == 0, 0, nq)
@@ -927,105 +933,113 @@ def render(sc, plan, K, exclude=(), ground=None):
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
 
     # Albedo per material.
-    cols = np.array(sc.col, np.float64)[tid]
-    mats = np.array(sc.mat)[tid]
+    cols = np.array(sc.col, np.float32)[tid]
+    mat_names = np.array(sc.mat)
+    mat_ids = np.unique(mat_names, return_inverse=True)
+    mnames, mtri = mat_ids[0], mat_ids[1].astype(np.int16)
+    mpix = mtri[tid]
     alb = np.zeros_like(cols)
-    spec = np.zeros(len(tid))
-    for m in np.unique(mats):
-        s = mats == m
+    spec = np.zeros(len(tid), np.float32)
+    for mi, m in enumerate(mnames):
+        s = mpix == mi
+        if not s.any():
+            continue
         a, dn, sp = material_albedo(m, P[s], N[s], cols[s], par[s], sxp[s], syp[s], sc, seed)
         alb[s] = a
         spec[s] = sp
         if dn is not None:
             nn = N[s] + dn
             N[s] = nn / np.linalg.norm(nn, axis=1, keepdims=True)
-    leaf = mats == "leaf"
+    del cols, sxp, syp
 
-    # All pixels: ground and objects.
-    img_alb = ground.copy() if ground is not None else np.full((H2, W2, 3), 0.4, np.float32)
-    img_alb[obj] = alb
-    allN = np.zeros((H2, W2, 3), np.float32)
-    allN[..., 1] = 1.0
-    allN[obj] = N
-    allP = np.zeros((H2, W2, 3), np.float32)
-    gyy, gxx = np.mgrid[0:H2, 0:W2]
-    allP[..., 0] = (gxx + 0.5) / K
-    allP[..., 2] = R2 * (gyy + 0.5) / K
-    allP[obj] = P
+    # Ambient occlusion: objects darker near the ground, leaves inside a
+    # clump darker; the ground darker round things standing on it.
+    aobj = np.clip(0.55 + 0.45 * np.clip(P[:, 1] / 14.0, 0, 1), 0, 1).astype(np.float32)
+    leafm = np.nonzero(mnames == "leaf")[0]
+    if len(leafm):
+        lk = (mpix == leafm[0]) & k1
+        if lk.any():
+            rad = np.linalg.norm((P[lk] - par[lk, 0:3]) / par[lk, 3:6], axis=1)
+            aobj[lk] *= np.clip(0.55 + 0.5 * rad, 0.5, 1.0)
+    del par, kind, mpix
+    foot = np.zeros((H2, W2), np.uint8)
+    low = P[:, 1] < 6
+    if low.any():
+        fy = np.clip((P[low, 2] / R2 * K).astype(int), 0, H2 - 1)
+        fx = np.clip((P[low, 0] * K).astype(int), 0, W2 - 1)
+        foot[fy, fx] = 255
+    fim = Image.fromarray(foot).filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(4 * K))
+    ao = 1.0 - 0.55 * np.clip(np.asarray(fim, np.float32) / 255.0 * 2.2, 0, 1)
+    del foot, fim
 
     # Shadow map, looking down the sun.
     u = norm(np.cross([0, 0, 1.0], SUN))
     v = np.cross(SUN, u)
     SM = 1.2      # shadow pixels per unit
-    allPf = allP.reshape(-1, 3)
-    su_all, sv_all = allPf @ u, allPf @ v
-    u0, v0 = su_all.min() - 4, sv_all.min() - 4
-    sw = int((su_all.max() - u0) * SM) + 8
-    sh = int((sv_all.max() - v0) * SM) + 8
+    corners = np.array([[0, 0, 0], [W, 0, 0], [0, 0, H * R2], [W, 0, H * R2]], float)
+    allpts = np.concatenate([V.reshape(-1, 3), corners])
+    u0, v0 = (allpts @ u).min() - 4, (allpts @ v).min() - 4
+    sw = int(((allpts @ u).max() - u0) * SM) + 8
+    sh = int(((allpts @ v).max() - v0) * SM) + 8
     ST = Target(sw, sh)
     Vs = np.stack([(V @ u - u0) * SM, (V @ v - v0) * SM], -1)
     Vd = V @ SUN
     for i in tids:
         ST.draw(Vs[i], Vd[i], i)
-    pu = (su_all - u0) * SM
-    pv = (sv_all - v0) * SM
-    pd = allPf @ SUN
-    lit = np.zeros(len(pu), np.float32)
+    ST.b1 = ST.b2 = None
     taps = [(-1.0, -1.0), (0, -1.2), (1.0, -1.0), (-1.2, 0), (0, 0), (1.2, 0), (-1.0, 1.0), (0, 1.2), (1.0, 1.0)]
-    own = np.full(H2 * W2, -2, np.int64)
-    own[obj.reshape(-1)] = tid
-    for du, dv in taps:
-        iu = np.clip((pu + du * 1.3).astype(int), 0, sw - 1)
-        iv = np.clip((pv + dv * 1.3).astype(int), 0, sh - 1)
-        occ = ST.depth[iv, iu]
-        bias = 1.8
-        lit += (pd >= occ - bias) | (ST.ids[iv, iu] == own)
-    lit /= len(taps)
-    lit = lit.reshape(H2, W2)
 
-    # Contact shadows: ground near objects, and object bases.
-    foot = np.zeros((H2, W2), np.float32)
-    low = obj.copy()
-    low[obj] = P[:, 1] < 6
-    lp = np.nonzero(low)
-    if len(lp[0]):
-        Pl = allP[lp]
-        fy = np.clip((Pl[:, 2] / R2 * K).astype(int), 0, H2 - 1)
-        fx = np.clip((Pl[:, 0] * K).astype(int), 0, W2 - 1)
-        foot[fy, fx] = 1.0
-    fim = Image.fromarray((foot * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3))
-    fim = fim.filter(ImageFilter.GaussianBlur(4 * K))
-    ao = 1.0 - 0.55 * np.clip(np.asarray(fim, np.float32) / 255.0 * 2.2, 0, 1)
-    ao[obj] = np.clip(0.55 + 0.45 * np.clip(P[:, 1] / 14.0, 0, 1), 0, 1)
-    lk = leaf & (kind == 1)
-    if lk.any():
-        # Leaves deep inside a clump are darker.
-        lp2 = obj.copy()
-        lp2[obj] = lk
-        c = par[lk, 0:3]
-        r = par[lk, 3:6]
-        rad = np.linalg.norm((P[lk] - c) / r, axis=1)
-        ao[lp2] *= np.clip(0.55 + 0.5 * rad, 0.5, 1.0)
+    # Shade in bands of rows to keep memory low.
+    pix = np.full((H2, W2), -1, np.int32)
+    pix[obj] = np.arange(len(tid), dtype=np.int32)
+    rgb = np.empty((H2, W2, 3), np.float32)
+    band = 128
+    for r0 in range(0, H2, band):
+        r1 = min(H2, r0 + band)
+        bp = pix[r0:r1]
+        bo = bp >= 0
+        oi = bp[bo]
+        n = (r1 - r0) * W2
+        yy, xx = np.mgrid[r0:r1, 0:W2]
+        bP = np.zeros((r1 - r0, W2, 3), np.float32)
+        bP[..., 0] = (xx + 0.5) / K
+        bP[..., 2] = R2 * (yy + 0.5) / K
+        bP[bo] = P[oi]
+        bN = np.zeros((r1 - r0, W2, 3), np.float32)
+        bN[..., 1] = 1
+        bN[bo] = N[oi]
+        bA = ground[r0:r1].copy() if ground is not None else np.full((r1 - r0, W2, 3), 0.4, np.float32)
+        bA[bo] = alb[oi]
+        bS = np.zeros((r1 - r0, W2), np.float32)
+        bS[bo] = spec[oi]
+        bAO = ao[r0:r1].copy()
+        bAO[bo] = aobj[oi]
+        own = np.full((r1 - r0, W2), -2, np.int64)
+        own[bo] = tid[oi]
+        Pf = bP.reshape(-1, 3)
+        pu = (Pf @ u.astype(np.float32) - u0) * SM
+        pv = (Pf @ v.astype(np.float32) - v0) * SM
+        pd = Pf @ SUN.astype(np.float32)
+        own = own.reshape(-1)
+        lit = np.zeros(n, np.float32)
+        for du, dv in taps:
+            iu = np.clip((pu + du * 1.3).astype(np.int32), 0, sw - 1)
+            iv = np.clip((pv + dv * 1.3).astype(np.int32), 0, sh - 1)
+            lit += (pd >= ST.depth[iv, iu] - 1.8) | (ST.ids[iv, iu] == own)
+        lit = (lit / len(taps)).reshape(r1 - r0, W2)
+        ndl = np.clip((bN * SUN.astype(np.float32)).sum(-1), 0, 1)
+        sky = 0.55 + 0.45 * bN[..., 1]
+        light = SUN_COL.astype(np.float32) * (ndl * lit)[..., None] * 0.95 + \
+            SKY_COL.astype(np.float32) * (sky * bAO)[..., None] * 0.75
+        out = bA * light
+        nh = np.clip((bN * HALF.astype(np.float32)).sum(-1), 0, 1)
+        out += (bS * nh ** 40 * lit)[..., None] * 0.9
+        rgb[r0:r1] = np.clip(out, 0, 1) ** 0.95
+    del pix, P, N, alb, spec, aobj, ao
 
-    ndl = np.clip((allN * SUN).sum(-1), 0, 1)
-    sky = 0.55 + 0.45 * allN[..., 1]
-    light = SUN_COL * (ndl * lit)[..., None] * 0.95 + SKY_COL * (sky * ao)[..., None] * 0.75
-    rgb = img_alb * light
-    spc = np.zeros((H2, W2), np.float32)
-    spc[obj] = spec
-    nh = np.clip((allN * HALF).sum(-1), 0, 1)
-    rgb += (spc * nh ** 40 * lit)[..., None] * 0.9
-    # A touch of atmospheric warmth and contrast.
-    rgb = np.clip(rgb, 0, 1) ** 0.95
-
-    # Smooth object edges.
-    ids2 = ids
-    edge = np.zeros((H2, W2), bool)
-    edge[:, 1:] |= ids2[:, 1:] != ids2[:, :-1]
-    edge[1:, :] |= ids2[1:, :] != ids2[:-1, :]
+    # Smooth the edges between objects and their surroundings.
     oid_map = np.full((H2, W2), -1, np.int32)
-    oid_arr = np.array(sc.oid, np.int32)
-    oid_map[obj] = oid_arr[tid]
+    oid_map[obj] = np.array(sc.oid, np.int32)[tid]
     oedge = np.zeros((H2, W2), bool)
     oedge[:, 1:] |= oid_map[:, 1:] != oid_map[:, :-1]
     oedge[1:, :] |= oid_map[1:, :] != oid_map[:-1, :]
@@ -1033,7 +1047,7 @@ def render(sc, plan, K, exclude=(), ground=None):
         blur = np.asarray(Image.fromarray((rgb * 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(1)),
                           np.float32) / 255.0
         rgb[oedge] = rgb[oedge] * 0.5 + blur[oedge] * 0.5
-    return rgb.astype(np.float32), oid_map
+    return rgb, oid_map
 
 
 # ---------------------------------------------------------------------------
