@@ -252,6 +252,10 @@ export class Arsenal {
         if ((t.x - p.x) ** 2 + (t.z - p.z) ** 2 < (HIT_R + 4) ** 2) return this.boom(p);
       }
       for (const b of this.game.barrels) if (!b.dead && (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 14 * 14) return this.boom(p);
+      // Sentries (CSmash::Sentry is in the rocket's include bits).
+      for (const t of this.game.sentries || []) {
+        if (t !== p.owner && this.live(t) && (t.x - p.x) ** 2 + (t.z - p.z) ** 2 < 18 * 18) return this.boom(p);
+      }
     }
     return true;
   }

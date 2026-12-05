@@ -163,6 +163,16 @@ SENTRY_STAND = [B((-0.9, 0, -0.9), (0.9, 0.5, 0.9), "gray", 4), B((-0.25, 0.5, -
 SENTRY_GUN = [B((-1.0, -0.5, -0.6), (0.8, 0.6, 0.6), "asphalt", 6), B((0.8, -0.12, -0.12), (2.8, 0.12, 0.12), "gray", 3),
               B((-0.6, 0.6, -0.3), (0.4, 0.9, 0.3), "blood", 8)]
 
+# The sentry and the flags as the 3D game draws them (game.json "props").
+GOAL_PROPS = {
+    "stand": SENTRY_STAND,
+    "stand_damaged": SENTRY_STAND + [B((-0.4, 2.6, -0.4), (0.4, 3.0, 0.4), "fire", 4)],
+    "sentry": SENTRY_GUN,
+    "sentry_damaged": SENTRY_GUN + [B((-0.8, 0.6, -0.5), (0.2, 1.0, 0.5), "asphalt", 2)],
+    "bflag": flag("blue"), "rflag": flag("blood"),
+    "bbase": flagbase("blue"), "rbase": flagbase("blood"),
+}
+
 
 def build(out, tmp):
     for rel, boxes in WEAPONS.items():

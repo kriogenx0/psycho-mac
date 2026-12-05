@@ -64,7 +64,8 @@
   .over-stats { display: flex; justify-content: center; gap: 22px; margin: 16px 0 22px; color: var(--muted); }
   .over-stats b { display: block; font-size: 24px; color: var(--fg); }
   #over.won h2 { color: var(--ok); }
-  #over.dead h2 { color: var(--accent); }
+  #over.dead h2, #over.timeup h2 { color: var(--accent); }
+  .levels.modes .lvl { padding: 6px 10px; font-size: 13px; }
   h2 { font-size: 34px; margin: 0; letter-spacing: .04em; }
 
   /* Touch */
@@ -102,6 +103,8 @@
     <div class="tag">Preview</div>
     <div id="levels" class="levels" hidden></div>
     <div class="level"><b id="level-name"></b><span id="level-brief"></span></div>
+    <div id="modes" class="levels modes"></div>
+    <div class="level"><span id="mode-goal"></span></div>
     <button id="play">Play</button>
     <div class="help">
       <kbd>W A S D</kbd><span>Move (Shift to run)</span>
@@ -144,8 +147,6 @@
 <div id="hud" hidden>
   <div id="hp" class="hud-box"><span class="lbl">Health</span> <span id="hp-num" style="float:right"></span><div class="bar"><div id="hp-fill"></div></div></div>
   <div id="score" class="hud-box">
-    <div><span class="lbl">Hostiles</span><b id="hostiles">0</b></div>
-    <div><span class="lbl">Kills</span><b id="kills">0</b></div>
   </div>
   <div id="weapons" class="hud-box"></div>
   <div id="msgs"></div>

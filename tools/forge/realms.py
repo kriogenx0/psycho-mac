@@ -226,6 +226,11 @@ def write_spec(out, plan, ids):
     for (x, y) in plan.get("barrels", []):
         x, y = nearest_walkable(terrain, x, y)
         lines.append("barrel %.1f %.1f" % (x, z_of(y)))
+    # Sentry guns (CSentry): Psycho's own maps only, the classic realm
+    # builder doesn't take them.
+    for (x, y), weapon, rng, delay in plan.get("sentries", []):
+        x, y = nearest_walkable(terrain, x, y)
+        lines.append("sentry %.1f %.1f %.1f %s %d %d %d" % (x, z_of(y), facing((x, y), (px, py)), weapon, 32000, rng, delay))
     lines.append("goal 0 %d" % plan.get("kill_percent", 80))
     spec = out.tmppath("realms/%s.txt" % plan["name"])
     os.makedirs(os.path.dirname(spec), exist_ok=True)

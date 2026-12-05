@@ -13,6 +13,8 @@ import { LogicTable, NavNet, A } from './logic.js';
 import { sfx } from './audio.js';
 import { Traffic } from './traffic.js';
 import { Arsenal, BURN_DURATION, MINE_KINDS, MINE_LABEL } from './weapons.js';
+import { Sentry, SENTRY } from './sentry.js';
+import { Goals, MODES } from './goals.js';
 
 const D2R = Math.PI / 180;
 const mod360 = (a) => ((a % 360) + 360) % 360;
@@ -1018,6 +1020,7 @@ export class Dude extends Character {
   }
 
   onExplosion(x, z) {
+    this.blownT = this.game.time;
     if (this.dead || this.game.god) return;
     this.hp -= 100;
     this.game.hurtFlash = 1;
@@ -1039,7 +1042,7 @@ export class Dude extends Character {
 // --- the realm --------------------------------------------------------------------
 
 export class Game {
-  constructor(scene, data, pal, world, fx, plan) {
+  constructor(scene, data, pal, world, fx, plan, mode = MODES[0]) {
     this.scene = scene; this.data = data; this.pal = pal; this.world = world; this.fx = fx;
     this.time = 0;
     this.hudDirty = true;
@@ -1061,7 +1064,9 @@ export class Game {
     this.goalMet = false;
     this.traffic = new Traffic(this, plan);
     this.arsenal = new Arsenal(this);
+    this.sentries = (realm.sentries || []).map(s => new Sentry(this, s));
     this.stats.civilians = 0;
+    this.goals = new Goals(this, mode, realm);
   }
 
   get player() { return this.dude; }
@@ -1124,10 +1129,11 @@ export class Game {
       // Terrain first, then the nearest thing on the line.
       const wall = this.world.clearDistance(m.x, m.y, m.z, ang, range, 3);
       let best = wall, victim = null, barrel = null;
-      const targets = isDude ? this.people : [this.dude];
+      const targets = isDude ? [...this.people, ...this.sentries] : [this.dude];
       for (const t of targets) {
         if (t === shooter || t.dead || ['Die', 'Dead', 'BlownUp'].includes(t.state)) continue;
-        let tt = raySphere(m.x, m.z, dx, dz, t.x, t.z, HIT_R);
+        if (t.ducked && shooter.ignoresDucked) continue;
+        let tt = raySphere(m.x, m.z, dx, dz, t.x, t.z, t instanceof Sentry ? SENTRY.radius : HIT_R);
         if (tt === null || tt >= best) continue;
         // Ducking behind something low: the bullet hits the cover.
         if (t.ducked) {
@@ -1188,6 +1194,8 @@ export class Game {
   killed() { return this.people.filter(p => p.hostile && p.counted).length; }
 
   checkGoal() {
+    // The other modes keep score in goals.js.
+    if (this.goals && this.goals.mode.id !== 0) return;
     // Every hostile dead: the level ends by itself (Alex, 2026-12-04).
     if (!this.allDown && this.hostiles > 0 && this.people.every(p => !p.hostile || p.counted)) {
       this.allDown = this.goalMet = true;
@@ -1231,7 +1239,7 @@ export class Game {
   explode(x, z, owner = null) {
     this.fx.explosion(x, z);
     sfx.boom(this.volumeAt(x, z), this.panAt(x));
-    const all = [this.dude, ...this.people];
+    const all = [this.dude, ...this.people, ...this.sentries];
     for (const t of all) {
       if ((t.x - x) ** 2 + (t.z - z) ** 2 < (BLAST_RADIUS + HIT_R) ** 2) t.onExplosion(x, z);
     }
@@ -1248,11 +1256,16 @@ export class Game {
 
   update(dt, input) {
     this.time += dt;
-    if (input.finish && this.goalMet && !this.over) this.over = 'won';
+    if (input.finish && this.goalMet && !this.over && this.goals.mode.id === 0) this.over = 'won';
     this.dude.update(dt, input);
     for (const p of this.people) p.update(dt);
     this.traffic.update(dt);
     this.arsenal.update(dt);
+    for (const t of this.sentries) t.update(dt);
+    this.goals.update(dt);
+    if (!this.over && this.goals.mode.id !== 0 && this.goals.ended(input.finish)) {
+      this.over = this.goals.won ? 'won' : 'timeup';
+    }
     // Pickups (CPowerUp): walk over them.
     const d = this.dude;
     this.pickups = this.pickups.filter(k => {
@@ -1312,6 +1325,8 @@ export class Game {
   dispose() {
     this.traffic.dispose();
     this.arsenal.dispose();
+    this.sentries.forEach(t => t.dispose());
+    this.goals.dispose();
     this.dude.remove();
     this.people.forEach(p => p.remove());
     this.pickups.forEach(k => this.scene.remove(k.mesh));

@@ -292,6 +292,11 @@ def parse_realm(spec_path, ids):
                                      "weapon": names.get(int(w[6]), "None")})
             elif w[0] == "powerup":
                 R["powerups"].append({"x": float(w[1]), "z": float(w[2]), "item": int(w[3]), "amount": int(w[4])})
+            elif w[0] == "sentry":
+                # sentry x z rot weapon rounds range delay
+                R.setdefault("sentries", []).append({"x": float(w[1]), "z": float(w[2]), "rot": float(w[3]),
+                                                     "weapon": w[4], "rounds": int(w[5]), "range": float(w[6]),
+                                                     "delay": int(w[7])})
             elif w[0] == "barrel":
                 R["barrels"].append([float(w[1]), float(w[2])])
             elif w[0] == "goal":
@@ -381,7 +386,8 @@ def main():
         "families": {name: export_family(look) for name, look in humans.FAMILIES.items()},
         "bodies": {name: export_family_skin(look) for name, look in humans.FAMILIES.items()},
         "clips": export_clips(CLIP_NAMES),
-        "props": {k.split("/")[-1]: export_boxes(v) for k, v in {**props.WEAPONS, **props.PICKUPS}.items()},
+        "props": {**{k.split("/")[-1]: export_boxes(v) for k, v in {**props.WEAPONS, **props.PICKUPS}.items()},
+                  **{k: export_boxes(v) for k, v in props.GOAL_PROPS.items()}},
         "barrel": export_boxes(props.BARREL),
         "maps": [export_map(p, out) for p in maps.MAPS + maps.PSYCHO_ONLY],
     }

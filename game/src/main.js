@@ -7,6 +7,7 @@ import { World, loadImage } from './world.js';
 import { FX } from './fx.js';
 import { Game, DUDE_WEAPONS } from './game.js';
 import { MINE_LABEL } from './weapons.js';
+import { MODES, modeByKey } from './goals.js';
 import { setPalette } from './rig.js';
 
 // Keys 1-9 and 0 pick the classic weapon slots (CDude::WeaponType).
@@ -38,6 +39,7 @@ async function boot() {
   setPalette(state.pal);
   const want = data.maps.findIndex(m => m.name === params.get('map'));
   state.mapIdx = want >= 0 ? want : 0;
+  state.mode = modeByKey(params.get('mode'));
   state.vehBuf = data.vehicles ? await fetch('data/' + data.vehicles.file).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : null;
   await loadMap(state.mapIdx);
   renderLevels();
@@ -107,6 +109,17 @@ function renderLevels() {
     b.addEventListener('click', () => pickLevel(i));
     box.appendChild(b);
   });
+  // The scoring modes (CRealm::ScoringMode), as the classic challenge levels.
+  const modes = $('#modes');
+  modes.innerHTML = '';
+  for (const m of MODES) {
+    const b = document.createElement('button');
+    b.className = 'lvl' + (m === state.mode ? ' on' : '');
+    b.textContent = m.label;
+    b.addEventListener('click', () => { state.mode = m; renderLevels(); });
+    modes.appendChild(b);
+  }
+  $('#mode-goal').textContent = state.mode.goal({ goal: { value: 80 }, goals: { killsGoal: 'all the hostiles' } }).replace('Kill all the hostiles people', 'Kill all the hostiles');
 }
 
 async function pickLevel(i) {
@@ -150,13 +163,13 @@ function start() {
   unlockAudio();
   const plan = state.data.maps[state.mapIdx];
   buildLevel();
-  state.game = new Game(state.scene, state.data, state.pal, state.world, state.fx, plan);
+  state.game = new Game(state.scene, state.data, state.pal, state.world, state.fx, plan, state.mode);
   state.game.god = params.get('god') === '1';
   $('#title').hidden = true; $('#over').hidden = true; $('#pause').hidden = true;
   $('#hud').hidden = false;
   state.running = true; state.paused = false;
   state.fire = false; state.nade = false;
-  state.game.say(plan.title + ': kill ' + state.game.goal.value + '% of the hostiles');
+  state.game.say(plan.title + ': ' + state.mode.goal(state.game).toLowerCase(), 5000);
   snapCamera();
   updateHud(true);
 }
@@ -388,9 +401,7 @@ function updateHud(force) {
   $('#hp-fill').style.width = Math.max(0, p.hp / p.maxHp * 100) + '%';
   $('#hp-fill').classList.toggle('low', p.hp < p.maxHp * 0.25);
   $('#hp-num').textContent = Math.max(0, Math.ceil(p.hp / p.maxHp * 100)) + '%';
-  const killed = g.killed(), need = Math.ceil(g.hostiles * g.goal.value / 100);
-  $('#hostiles').textContent = g.hostiles - killed;
-  $('#kills').textContent = killed + '/' + need;
+  $('#score').innerHTML = g.goals.hud().map(([l, v]) => `<div><span class="lbl">${l}</span><b>${v}</b></div>`).join('');
   // The weapons you have (or have ammo for), as the classic status bar.
   $('#weapons').innerHTML = SLOTS.map((w, i) => {
     let label = w.label, id = w.id;
@@ -409,11 +420,12 @@ function showOver(kind) {
   state.running = false;
   $('#hud').hidden = true;
   $('#over').hidden = false;
-  $('#over-title').textContent = kind === 'won' ? 'Level complete' : 'You died';
+  $('#over-title').textContent = kind === 'won' ? 'Level complete' : kind === 'timeup' ? "Time's up" : 'You died';
   $('#over').className = 'screen ' + kind;
   const secs = Math.round(g.time / 1000);
   const acc = g.stats.shots ? Math.round(100 * g.stats.hits / g.stats.shots) : 0;
-  $('#over-stats').innerHTML =
+  const sum = g.goals.summary();
+  $('#over-stats').innerHTML = (sum ? `<div><b>${sum[1]}</b> ${sum[0].toLowerCase()}</div>` : '') +
     `<div><b>${g.killed()}/${g.hostiles}</b> hostiles</div><div><b>${g.people.filter(q => !q.hostile && q.counted).length}</b> civilians</div><div><b>${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}</b> time</div><div><b>${acc}%</b> accuracy</div>`;
   $('#again').textContent = kind === 'won' ? 'Play again' : 'Try again';
   const hasNext = kind === 'won' && state.mapIdx + 1 < state.data.maps.length;

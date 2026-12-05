@@ -562,6 +562,14 @@ SLAG_WORKS["props"] += _scatter(SLAG_WORKS, ["bush"], 40, 83, gap=18, margin=4)
 _edge_trees(SLAG_WORKS, 89, skip=[("w", 170, 300), ("e", 500, 640), ("s", 330, 470)])
 
 
+# Sentry guns (CSentry): ((x, y), weapon, range, ms between shots).
+PINE_HOLLOW["sentries"] = [((960, 170), "CMachineGunID", 260, 300), ((260, 380), "CShotGunID", 220, 600),
+                           ((1120, 860), "CRocketID", 300, 3500)]
+ASH_STREET["sentries"] = [((800, 220), "CMachineGunID", 260, 300), ((1040, 680), "CShotGunID", 220, 600),
+                          ((200, 720), "CRocketID", 300, 3500)]
+SLAG_WORKS["sentries"] = [((1050, 140), "CMachineGunID", 260, 300), ((170, 320), "CShotGunID", 220, 600),
+                          ((960, 950), "CRocketID", 300, 3500), ((1180, 500), "CMachineGunID", 240, 300)]
+
 # The classic arsenal lying about (launchers, molotovs, mines, armour).
 MAPLE_COURT["pickups"] += [((560, 520), "launcher", 1), ((700, 640), "cocktails", 5), ((150, 940), "kevlar", 50), ((1120, 600), "napalmer", 1), ((440, 760), "mines", 3), ((980, 380), "flamer", 1), ((260, 340), "heatseekers", 3), ((900, 990), "spraycannon", 1), ((1180, 430), "backpack", 1)]
 PINE_HOLLOW["pickups"] += [((690, 820), "cocktails", 5), ((470, 420), "flamer", 1), ((1150, 170), "launcher", 1), ((960, 740), "mines", 3), ((150, 740), "kevlar", 50), ((300, 560), "napalmer", 1), ((1180, 880), "fuel", 100), ((700, 300), "spraycannon", 1)]
