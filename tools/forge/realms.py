@@ -58,6 +58,8 @@ ROSTER = [
     ("woman", "None", "civilian"),
 ]
 
+PYLON_MEN = [("swat", "CShotGunID"), ("gunner", "CMachineGunID"), ("construction", "CUziID"), ("military", "CAutoRifleID")]
+
 LOGIC = {
     # Fighters: hold position until the player gets close, then attack.
     "hostile": [
@@ -69,6 +71,16 @@ LOGIC = {
         "* Medium * Engage",
         "* Close * Engage",
         "* VeryClose * Engage",
+    ],
+    # Men placed at pylons: pop out from behind cover, or run and shoot
+    # between two points; hide at a safety pylon when hurt.
+    "pylon": [
+        "PYLON_AVAIL TARGET_DIST MY_HEALTH -> SET_ACTION",
+        "popout * * Popout",
+        "runshoot * * Run&Shoot",
+        "safety * low Hide",
+        "* OffScreen * Guard",
+        "* * * Engage",
     ],
     # Bystanders: wander the bouy network and panic once shooting starts.
     "civilian": [
@@ -226,6 +238,19 @@ def write_spec(out, plan, ids):
     for (x, y) in plan.get("barrels", []):
         x, y = nearest_walkable(terrain, x, y)
         lines.append("barrel %.1f %.1f" % (x, z_of(y)))
+    # Pylons (CPylon) and the men who use them: Psycho's own maps only.
+    pid = 0
+    for i, pyl in enumerate(plan.get("pylons", [])):
+        kind, pts = pyl[0], [nearest_walkable(terrain, *q) for q in pyl[1:]]
+        for j, (x, y) in enumerate(pts):
+            pid += 1
+            nxt = pid + 1 if j + 1 < len(pts) else (pid - 1 if len(pts) > 1 else 0)
+            lines.append("pylon %d %.1f %.1f %s %d" % (pid, x, z_of(y), kind, nxt))
+        if kind in ("popout", "runshoot"):
+            who, weapon = PYLON_MEN[i % len(PYLON_MEN)]
+            x, y = pts[0]
+            lines.append("person %d %.1f %.1f %.1f res/logics/pylon.lgk %d" % (
+                PERSON[who], x, z_of(y), facing((x, y), (px, py)), ids[weapon]))
     # Sentry guns (CSentry): Psycho's own maps only, the classic realm
     # builder doesn't take them.
     for (x, y), weapon, rng, delay in plan.get("sentries", []):

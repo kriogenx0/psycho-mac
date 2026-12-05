@@ -28,11 +28,13 @@ const VARS = {
   HELPCALL: [['false', 'true'], (p) => (p.lastHelpCall > 0 && p.game.time < p.lastHelpCall + 3000 ? 1 : 0)],
   MY_HEALTH: [['low', 'med', 'high'], (p) => Math.min(2, Math.floor(p.hp / 34))],
   GET_ACTION: [null, (p) => p.action],
-  POPOUT_AVAIL: [['false', 'true'], () => 0],
-  RUNSHOOT_AVAIL: [['false', 'true'], () => 0],
-  SAFETY_AVAIL: [['false', 'true'], () => 0],
-  PYLON_AVAIL: [['none', 'popout', 'runshoot', 'safety'], () => 0],
-  IS_TRIGGERED: [['false', 'true'], () => 0],
+  // Pylons nearby (CDoofus::Logic_PylonDetect) and whether the dude has
+  // stepped into the trigger area of the one he's using.
+  POPOUT_AVAIL: [['false', 'true'], (p) => (p.pylonDetect() === 'popout' ? 1 : 0)],
+  RUNSHOOT_AVAIL: [['false', 'true'], (p) => (p.pylonDetect() === 'runshoot' ? 1 : 0)],
+  SAFETY_AVAIL: [['false', 'true'], (p) => (p.pylonDetect() === 'safety' ? 1 : 0)],
+  PYLON_AVAIL: [['none', 'popout', 'runshoot', 'safety'], (p) => ({ popout: 1, runshoot: 2, safety: 3 })[p.pylonDetect()] || 0],
+  IS_TRIGGERED: [['false', 'true'], (p) => (p.pylonStart && p.pylonStart.triggered() ? 1 : 0)],
   USER1: [['default', 'active'], (p) => p.user1 || 0],
 };
 

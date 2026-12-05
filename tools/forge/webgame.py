@@ -297,6 +297,10 @@ def parse_realm(spec_path, ids):
                 R.setdefault("sentries", []).append({"x": float(w[1]), "z": float(w[2]), "rot": float(w[3]),
                                                      "weapon": w[4], "rounds": int(w[5]), "range": float(w[6]),
                                                      "delay": int(w[7])})
+            elif w[0] == "pylon":
+                # pylon id x z kind next-id
+                R.setdefault("pylons", []).append({"id": int(w[1]), "x": float(w[2]), "z": float(w[3]),
+                                                   "kind": w[4], "nextId": int(w[5])})
             elif w[0] == "barrel":
                 R["barrels"].append([float(w[1]), float(w[2])])
             elif w[0] == "goal":

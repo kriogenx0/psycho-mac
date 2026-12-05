@@ -37,6 +37,10 @@ const SHOOT_INTERVAL = { CShotGunID: 2000, CDoubleBarrelID: 2000, CUziID: 100, C
 const GRAVITY = -(25 * 9.8);                     // reality.h, pixels/s^2
 const GRENADE = { vertVel: 30, horizVel: 200, fuse: 1500, drag: 300, minBounce: 40, bounce: -0.2 };
 const BLAST_RADIUS = 30;                          // CExplode::ms_sBlastRadius
+// CPylon / CDoofus pylon logic: ms_lDetectionRadius, ms_lRunShootInterval;
+// a pylon counts as triggered while the dude is inside its trigger area
+// (painted by the level designer in the C++; here a radius around it).
+const PYLON = { detect: 100, runShootInterval: 2000, triggerR: 260 };
 const HIT_R = 10;                                 // a person's collision sphere (on the ground plane)
 // Cover (Alex, 2026-12-04: "Enemies should duck and cover, and run when they
 // see the main character. They can fire from cover and so can you."). Not in
@@ -162,6 +166,7 @@ export class Person extends Character {
     this.lastHelpCall = 0;
     this.panic = false;
     this.guardTimeout = info.guardTimeout;
+    this.runShootInterval = info.runShootInterval || PYLON.runShootInterval;
     this.shotReactionTimeout = info.shotTimeout;
     this.acc = DOOFUS.accUser;
     this.nextState = 'Guard';
@@ -176,11 +181,13 @@ export class Person extends Character {
     this.spotted = false;
     this.coverTimer = 0;     // no new cover search before this
     this.coverX = 0; this.coverZ = 0; this.pops = 0;
+    this.pylonUser = spec.logic === 'pylon';   // placed at a pylon: the classic pop-out men
+    this.pylonStart = null; this.pylonEnd = null;
   }
 
   get ducked() { return this.state === 'CoverHold' && this.anim === 'crouch'; }
 
-  get canCover() { return this.hostile && this.weaponType !== 'TotalIDs'; }
+  get canCover() { return this.hostile && this.weaponType !== 'TotalIDs' && !this.pylonUser; }
 
   get burning() { return this.state === 'Burning'; }
 
@@ -303,8 +310,146 @@ export class Person extends Character {
       case A.March: this.state = 'March'; this.action = A.March; return true;
       case A.Panic: this.state = 'PanicBegin'; this.action = A.Panic; return true;
       case A.Help: this.state = 'Helping'; this.action = A.Help; this.timer = 0; return true;
-      default: return false;   // Popout, Run&Shoot, Hide need pylons, which these levels don't have.
+      // CDoofus::ReevaluateState: the pylon actions, when a pylon of the
+      // right kind is near.
+      case A.Popout:
+        if (this.pylonDetect() !== 'popout') return false;
+        this.pylonStart = this.pylonNear;
+        this.pylonEnd = this.pylonStart.next;
+        this.goTo(this.pylonStart); this.state = 'PopBegin'; this.action = A.Popout; return true;
+      case A.RunShoot:
+        if (this.pylonDetect() !== 'runshoot') return false;
+        this.pylonStart = this.pylonNear;
+        this.pylonEnd = this.pylonStart.next;
+        this.goTo(this.pylonStart); this.state = 'RunShootBegin'; this.action = A.RunShoot; return true;
+      case A.Hide:
+        if (this.pylonDetect() !== 'safety') return false;
+        this.pylonStart = this.pylonNear;
+        this.goTo(this.pylonStart); this.state = 'HideBegin'; this.action = A.Hide; return true;
+      default: return false;
     }
+  }
+
+  // --- pylons (CDoofus::Logic_PylonDetect and the pylon states) ----------------
+  goTo(p) { this.nextX = p.x; this.nextZ = p.z; }
+
+  // The closest pylon within the detection radius that he can walk straight
+  // to: 'popout', 'runshoot', 'safety' or null.
+  pylonDetect() {
+    let best = null, bd = PYLON.detect ** 2;
+    for (const p of this.game.pylons) {
+      const d = (p.x - this.x) ** 2 + (p.z - this.z) ** 2;
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (!best || !this.game.world.pathClear(this.x, this.y, this.z, best.x, best.z, 3, 0)) return null;
+    this.pylonNear = best;
+    return best.kind;
+  }
+
+  // Run towards (nextX, nextZ); true once there (within sqrt 300).
+  pylonRun(dt, turnAround = true) {
+    const now = this.game.time, x0 = this.x, z0 = this.z;
+    if (this.anim !== 'run') this.setAnim('run');
+    this.animTime += dt;
+    if (now > this.alignTimer) {
+      this.rot = atanDeg(-(this.nextZ - this.z), this.nextX - this.x);
+      this.alignTimer = now + 100;
+      this.rotateDir = rnd(2);
+    }
+    this.acc = DOOFUS.accUser;
+    this.updatePosVel(dt, DOOFUS.maxVelFore);
+    if (turnAround && this.x === x0 && this.z === z0) {
+      this.rot = mod360(this.rot + (this.rotateDir ? 20 : -20));
+      this.alignTimer = now + 100;
+    }
+    return (this.x - this.nextX) ** 2 + (this.z - this.nextZ) ** 2 < 300;
+  }
+
+  idle(dt) {
+    if (this.anim !== 'stand' && this.anim !== 'idle') this.setAnim('stand');
+    this.animTime += dt;
+    if (this.animDone()) this.setAnim(Math.random() < 0.3 ? 'idle' : 'stand');
+    this.vel = 0;
+  }
+
+  s_PopBegin(dt) {
+    this.action = A.Popout;
+    if (this.pylonRun(dt)) { this.state = 'PopWait'; this.vel = 0; }
+  }
+
+  s_PopWait(dt) {
+    this.idle(dt);
+    this.rot = this.findDirection();
+    if (this.reevaluate()) { this.pylonStart = null; return; }
+    if (this.game.time > this.timer && this.pylonStart.triggered()) {
+      this.goTo(this.pylonEnd);
+      this.state = 'Popout';
+    }
+  }
+
+  s_Popout(dt) {
+    if (!this.pylonRun(dt, false)) return;
+    // Out in the open: shoot, then back behind the pylon for 2-4 s.
+    this.timer = this.game.time + 2000 + rnd(2000);
+    this.goTo(this.pylonStart);
+    this.vel = 0;
+    this.startShoot('PopBegin');
+  }
+
+  s_RunShootBegin(dt) {
+    if (!this.pylonRun(dt)) return;
+    this.goTo(this.pylonEnd);
+    this.rot = atanDeg(-(this.nextZ - this.z), this.nextX - this.x);
+    this.timer = this.game.time + this.runShootInterval;
+    this.state = 'RunShootWait';
+    this.vel = 0;
+  }
+
+  s_RunShoot(dt) {
+    if (this.reevaluate()) { this.pylonStart = null; return; }
+    const now = this.game.time;
+    if (now > this.timer && this.nearestDude()) {
+      // Shoot on the run (Logic_ShootRun), then carry on.
+      this.timer = now + this.runShootInterval;
+      this.runRot = this.rot;
+      this.startShoot('RunShoot');
+      this.state = 'ShootRun';
+      return;
+    }
+    if (this.pylonRun(dt, false)) {
+      this.state = 'RunShootWait';
+      this.timer = now + this.guardTimeout;
+      this.vel = 0;
+      this.rot = atanDeg(-(this.pylonEnd.z - this.z), this.pylonEnd.x - this.x);
+    }
+  }
+
+  s_ShootRun(dt) {
+    const aim = this.rot;
+    this.s_Shoot(dt);
+    // Keep running towards the pylon while the shot plays.
+    this.acc = DOOFUS.accUser;
+    this.updatePosVel(dt, DOOFUS.maxVelFore, -DOOFUS.maxVelFore, this.runRot);
+    this.rot = aim;
+  }
+
+  s_RunShootWait(dt) {
+    this.idle(dt);
+    if (this.game.time > this.timer && this.pylonStart.triggered()) {
+      [this.pylonStart, this.pylonEnd] = [this.pylonEnd, this.pylonStart];
+      this.goTo(this.pylonStart);
+      this.state = 'RunShoot';
+      this.vel = 0;
+    }
+  }
+
+  s_HideBegin(dt) {
+    if (this.pylonRun(dt)) { this.state = 'Hide'; this.vel = 0; }
+  }
+
+  s_Hide(dt) {
+    this.idle(dt);
+    this.reevaluate();
   }
 
   startShoot(next) {
@@ -1065,11 +1210,26 @@ export class Game {
     this.traffic = new Traffic(this, plan);
     this.arsenal = new Arsenal(this);
     this.sentries = (realm.sentries || []).map(s => new Sentry(this, s));
+    this.pylons = this.makePylons(realm.pylons || []);
     this.stats.civilians = 0;
     this.goals = new Goals(this, mode, realm);
   }
 
   get player() { return this.dude; }
+
+  // CPylon: popout and run-and-shoot pylons come in pairs (start -> next).
+  makePylons(list) {
+    const ps = list.map(p => ({ ...p }));
+    const byId = new Map(ps.map(p => [p.id, p]));
+    for (const p of ps) {
+      p.next = byId.get(p.nextId) || null;
+      p.triggered = () => {
+        const d = this.dude;
+        return !d.dead && (d.x - p.x) ** 2 + (d.z - p.z) ** 2 < PYLON.triggerR ** 2;
+      };
+    }
+    return ps;
+  }
 
   nearestDude() { return this.dude.dead ? null : this.dude; }
 

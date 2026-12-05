@@ -570,6 +570,18 @@ ASH_STREET["sentries"] = [((800, 220), "CMachineGunID", 260, 300), ((1040, 680),
 SLAG_WORKS["sentries"] = [((1050, 140), "CMachineGunID", 260, 300), ((170, 320), "CShotGunID", 220, 600),
                           ((960, 950), "CRocketID", 300, 3500), ((1180, 500), "CMachineGunID", 240, 300)]
 
+# Pylons (CPylon): a man waits behind the first point of a "popout" pair and
+# steps out to the second to shoot once the player comes near; "runshoot"
+# men run between the two points, firing as they go.
+PINE_HOLLOW["pylons"] = [("popout", (474, 235), (500, 298)), ("popout", (84, 805), (110, 742)),
+                         ("popout", (994, 685), (1020, 748))]
+ASH_STREET["pylons"] = [("popout", (974, 135), (1000, 198)), ("popout", (1086, 575), (1060, 638)),
+                        ("popout", (214, 865), (240, 802)), ("runshoot", (1200, 300), (1050, 300)),
+                        ("runshoot", (700, 800), (700, 680))]
+SLAG_WORKS["pylons"] = [("popout", (814, 155), (840, 218)), ("popout", (214, 685), (240, 748)),
+                        ("popout", (1076, 935), (1050, 872)), ("runshoot", (300, 200), (150, 200)),
+                        ("runshoot", (520, 980), (370, 980))]
+
 # The classic arsenal lying about (launchers, molotovs, mines, armour).
 MAPLE_COURT["pickups"] += [((560, 520), "launcher", 1), ((700, 640), "cocktails", 5), ((150, 940), "kevlar", 50), ((1120, 600), "napalmer", 1), ((440, 760), "mines", 3), ((980, 380), "flamer", 1), ((260, 340), "heatseekers", 3), ((900, 990), "spraycannon", 1), ((1180, 430), "backpack", 1)]
 PINE_HOLLOW["pickups"] += [((690, 820), "cocktails", 5), ((470, 420), "flamer", 1), ((1150, 170), "launcher", 1), ((960, 740), "mines", 3), ((150, 740), "kevlar", 50), ((300, 560), "napalmer", 1), ((1180, 880), "fuel", 100), ((700, 300), "spraycannon", 1)]
