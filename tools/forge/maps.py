@@ -562,6 +562,12 @@ SLAG_WORKS["props"] += _scatter(SLAG_WORKS, ["bush"], 40, 83, gap=18, margin=4)
 _edge_trees(SLAG_WORKS, 89, skip=[("w", 170, 300), ("e", 500, 640), ("s", 330, 470)])
 
 
+# The classic arsenal lying about (launchers, molotovs, mines, armour).
+MAPLE_COURT["pickups"] += [((560, 520), "launcher", 1), ((700, 640), "cocktails", 5), ((150, 940), "kevlar", 50), ((1120, 600), "napalmer", 1), ((440, 760), "mines", 3), ((980, 380), "flamer", 1), ((260, 340), "heatseekers", 3), ((900, 990), "spraycannon", 1), ((1180, 430), "backpack", 1)]
+PINE_HOLLOW["pickups"] += [((690, 820), "cocktails", 5), ((470, 420), "flamer", 1), ((1150, 170), "launcher", 1), ((960, 740), "mines", 3), ((150, 740), "kevlar", 50), ((300, 560), "napalmer", 1), ((1180, 880), "fuel", 100), ((700, 300), "spraycannon", 1)]
+ASH_STREET["pickups"] += [((580, 420), "launcher", 1), ((180, 540), "kevlar", 50), ((820, 820), "cocktails", 5), ((1180, 140), "spraycannon", 1), ((350, 880), "heatseekers", 3), ((1020, 880), "napalmer", 1), ((470, 700), "mines", 3), ((900, 520), "backpack", 1)]
+SLAG_WORKS["pickups"] += [((640, 690), "cocktails", 5), ((720, 420), "launcher", 1), ((150, 440), "flamer", 1), ((1210, 730), "napalmer", 1), ((1020, 320), "mines", 3), ((330, 960), "kevlar", 50), ((880, 140), "fuel", 100), ((560, 980), "heatseekers", 3)]
+
 # Maps both games play (the classic engine's data build makes these).
 MAPS = [MAPLE_COURT]
 

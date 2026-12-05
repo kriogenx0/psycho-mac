@@ -12,6 +12,7 @@ import { Rig, propMesh, WEAPON_PROP } from './rig.js';
 import { LogicTable, NavNet, A } from './logic.js';
 import { sfx } from './audio.js';
 import { Traffic } from './traffic.js';
+import { Arsenal, BURN_DURATION, MINE_KINDS, MINE_LABEL } from './weapons.js';
 
 const D2R = Math.PI / 180;
 const mod360 = (a) => ((a % 360) + 360) % 360;
@@ -47,7 +48,40 @@ const COVER = {
   runVel: 125,       // sprinting to cover
   eye: 31,
 };
-const ITEM = { 0: 'bullets', 1: 'grenades', 3: 'missiles', 5: 'shells', 8: 'health', 10: 'machinegun', 12: 'shotgun' };
+// CStockPile items (StockPile.h order), as the realm's powerups name them.
+const ITEM = ['bullets', 'grenades', 'cocktails', 'missiles', 'napalms', 'shells', 'fuel', 'mines', 'health',
+  'heatseekers', 'machinegun', 'launcher', 'shotgun', 'spraycannon', 'flamer', 'napalmer', 'deathwad',
+  'doublebarrel', 'kevlar', 'backpack'];
+const ITEM_PROP = { health: 'health', bullets: 'ammo', grenades: 'grenadeicon', cocktails: 'cocktail', missiles: 'missileicon',
+  napalms: 'napalmicon', shells: 'shotshells', fuel: 'fuel', mines: 'minecrate', heatseekers: 'gmissileicon',
+  machinegun: 'machinegun', launcher: 'launcher', shotgun: 'shotgun', spraycannon: 'spraygun', flamer: 'flmthrower',
+  napalmer: 'napalmer', deathwad: 'launcher', doublebarrel: 'shotgun', kevlar: 'kevlarvest', backpack: 'backpack' };
+// Weapons that come with ammo when picked up, and the ammo they use.
+const WEAPON_ITEM = { machinegun: ['bullets', 50], launcher: ['missiles', 3], shotgun: ['shells', 10],
+  spraycannon: ['shells', 10], flamer: ['fuel', 50], napalmer: ['napalms', 3], deathwad: ['missiles', 3],
+  doublebarrel: ['shells', 10] };
+// CStockPile::ms_stockpileMax and ms_stockpileBackPackMax.
+const STOCK_MAX = { grenades: 10, cocktails: 10, missiles: 5, napalms: 5, bullets: 100, shells: 50, fuel: 250, mines: 5, heatseekers: 5, kevlar: 100 };
+const STOCK_MAX_PACK = { grenades: 20, cocktails: 20, missiles: 15, napalms: 15, bullets: 100, shells: 100, fuel: 500, mines: 10, heatseekers: 15, kevlar: 100 };
+const KEVLAR_PROTECTION_MULTIPLIER = 3;
+
+// CDude::WeaponType: the player's weapons, on keys 1-9 and 0. has: the
+// launcher it needs; min: ammo it takes per shot.
+export const DUDE_WEAPONS = [
+  { id: 'machinegun', label: 'Machine gun', ammo: null, prop: 'machinegun' },
+  { id: 'shotgun', label: 'Shotgun', ammo: 'shells', has: 'shotgun', prop: 'shotgun', alt: 'double' },
+  { id: 'spray', label: 'Spray cannon', ammo: 'shells', has: 'spraycannon', prop: 'spraygun' },
+  { id: 'grenade', label: 'Grenades', ammo: 'grenades', prop: 'grenade' },
+  { id: 'molotov', label: 'Molotovs', ammo: 'cocktails', prop: 'cocktail' },
+  { id: 'rocket', label: 'Rockets', ammo: 'missiles', has: 'launcher', prop: 'launcher' },
+  { id: 'seeker', label: 'Heat seekers', ammo: 'heatseekers', has: 'launcher', prop: 'launcher' },
+  { id: 'napalm', label: 'Napalm', ammo: 'napalms', has: 'napalmer', prop: 'napalmer' },
+  { id: 'flamer', label: 'Flamethrower', ammo: 'fuel', has: 'flamer', prop: 'flmthrower' },
+  { id: 'mine', label: 'Mines', ammo: 'mines', prop: null },
+  { id: 'double', label: 'Double barrel', ammo: 'shells', has: 'doublebarrel', prop: 'shotgun', min: 2, hidden: true },
+];
+const DW = Object.fromEntries(DUDE_WEAPONS.map(w => [w.id, w]));
+const MS_BETWEEN_SPRAYS = 100, MS_BETWEEN_FLAMES = 33, MS_LAUNCH = 650;
 
 const tmpV = new THREE.Vector3();
 
@@ -144,9 +178,9 @@ export class Person extends Character {
 
   get ducked() { return this.state === 'CoverHold' && this.anim === 'crouch'; }
 
-  get canCover() {
-    return this.hostile && (this.weaponType in WEAPON_KIND || this.weaponType === 'CGrenadeID' || this.weaponType === 'CRocketID');
-  }
+  get canCover() { return this.hostile && this.weaponType !== 'TotalIDs'; }
+
+  get burning() { return this.state === 'Burning'; }
 
   // Can this person see the dude (eye-level line, within sight range)?
   sees(d) {
@@ -272,7 +306,9 @@ export class Person extends Character {
   }
 
   startShoot(next) {
-    this.shootClip = this.weaponType === 'CGrenadeID' ? 'grenade' : this.weaponType === 'CRocketID' ? 'missile' : 'shoot';
+    const wt = this.weaponType;
+    this.shootClip = wt === 'CGrenadeID' || wt === 'CFirebombID' ? 'grenade'
+      : wt === 'CRocketID' || wt === 'CHeatseekerID' || wt === 'CNapalmID' ? 'missile' : 'shoot';
     this.setAnim(this.shootClip, false);
     this.rot = this.findDirection();
     this.state = 'Shoot';
@@ -286,14 +322,14 @@ export class Person extends Character {
     // Spotting the dude: run for cover (see COVER).
     const covering = this.state === 'CoverRun' || this.state === 'CoverHold';
     if (!covering && this.canCover && now > this.coverTimer &&
-        !['BlownUp', 'Die', 'Writhing', 'Dead', 'Shot', 'Shoot'].includes(this.state)) {
+        !['BlownUp', 'Die', 'Writhing', 'Dead', 'Shot', 'Shoot', 'Burning'].includes(this.state)) {
       const d = this.nearestDude();
       if (this.sees(d)) {
         if (!this.spotted) { this.spotted = true; this.rot = this.findDirection(); }
         this.takeCover(d);
       } else this.coverTimer = now + 400;
     }
-    if (now > this.evalTimer && !covering && !['BlownUp', 'Die', 'Writhing', 'Dead'].includes(this.state)) {
+    if (now > this.evalTimer && !covering && !['BlownUp', 'Die', 'Writhing', 'Dead', 'Burning'].includes(this.state)) {
       this.evalTimer = now + 500 + rnd(500);
       this.logic.evaluate(this);
     }
@@ -332,12 +368,19 @@ export class Person extends Character {
         g.fireBullets(this);
         this.shootTimer = now + (SHOOT_INTERVAL[wt] || 300);
       }
-    } else if (wt === 'CGrenadeID' || wt === 'CRocketID') {
+    } else if (wt === 'CFirestreamID') {
+      // Flamethrower: a stream of fireballs while the clip plays.
+      if (now > this.shootTimer) { g.arsenal.flame(this); this.shootTimer = now + 50; }
+    } else if (wt !== 'TotalIDs') {
       // WhileHoldingWeapon: release on the clip's event.
       if (!this.thrown && this.rig.event(this.shootClip, this.animTime) >= 2) {
         this.thrown = true;
         const d = this.nearestDude();
-        if (d) g.throwGrenade(this, Math.sqrt(this.sqDistanceToDude()));
+        const range = d ? Math.sqrt(this.sqDistanceToDude()) : 200;
+        if (wt === 'CGrenadeID') g.throwGrenade(this, range);
+        else if (wt === 'CFirebombID') g.arsenal.firebomb(this, range);
+        else if (wt === 'CNapalmID') g.arsenal.napalm(this, range);
+        else if (wt === 'CRocketID' || wt === 'CHeatseekerID') g.arsenal.rocket(this, wt === 'CHeatseekerID');
       }
     }
     if (this.animDone() || wt === 'TotalIDs') this.state = this.nextState;
@@ -592,6 +635,21 @@ export class Person extends Character {
     } else this.reevaluate();
   }
 
+  // CDoofus::Logic_Burning / CCharacter::WhileBurning: run about on fire,
+  // then die.
+  s_Burning(dt) {
+    this.animTime += dt;
+    this.acc = 150;
+    this.rot = mod360(this.rot + rnd(30) - 15);
+    if (!this.updatePosVel(dt, DOOFUS.maxVelFore)) this.rot = mod360(this.rot + 90 + rnd(180));
+    if (this.game.time > this.burnUntil || this.hp <= 0) {
+      this.hp = 0;
+      this.state = 'Die';
+      this.setAnim('die', false);
+      this.game.fx.decal && this.game.fx.decal(this.x, this.z, 10, this.game.fx.scorchMat);
+    }
+  }
+
   s_Shot(dt) {
     if (this.hp > DOOFUS.nearDeathHP) {
       if (this.animDone()) { this.state = this.prevState; this.setAnim(this.prevAnim); }
@@ -643,10 +701,38 @@ export class Person extends Character {
   }
 
   // --- messages -------------------------------------------------------------
+  // CDoofus::OnBurnMsg.
+  onBurn(dmg, shooter) {
+    const g = this.game;
+    if (g.time < (this.burnHitT || 0)) return;
+    this.burnHitT = g.time + 250;
+    this.hp -= dmg;
+    if (['Burning', 'BlownUp', 'Die', 'Dead'].includes(this.state)) return;
+    sfx.scream(g.volumeAt(this.x, this.z) * 0.8, g.panAt(this.x));
+    if (shooter === g.dude && this.civilian) this.byDude = true;
+    if (this.state === 'Writhing') {
+      this.hp = 0;
+      this.state = 'Dead';
+      return;
+    }
+    this.prevState = this.state;
+    this.state = 'Burning';
+    this.setAnim('onfire', true);
+    this.burnUntil = g.time + BURN_DURATION;
+    this.panic = true;
+    this.yellForHelp();
+    g.arsenal.startFire(this.x, this.z, BURN_DURATION + 500, false, shooter, this);
+    g.noteHit(this);
+  }
+
   onShot(dmg, angle, shooter) {
     this.hp -= dmg;
     const g = this.game, now = g.time;
     if (['BlownUp', 'Die', 'Dead'].includes(this.state)) return;
+    if (this.state === 'Burning') {
+      g.fx.blood(this.x, CHEST, this.z, Math.cos(angle * D2R), -Math.sin(angle * D2R), 8);
+      return;
+    }
     this.yellForHelp();
     this.panic = true;
     if (this.state === 'Writhing') {
@@ -703,8 +789,13 @@ export class Dude extends Character {
   constructor(game, x, z, rot) {
     super(game, x, z, rot, 'main', 0, 'machinegun');
     this.hp = DUDE.hp; this.maxHp = DUDE.hp;
-    this.stock = { bullets: 50, grenades: 5, shells: 25, missiles: 3 };
-    this.has = { machinegun: true, shotgun: false };
+    // dude.h Def* values.
+    this.stock = { bullets: 50, grenades: 5, cocktails: 5, missiles: 3, napalms: 3, shells: 25, fuel: 50, mines: 3,
+      heatseekers: 3, kevlar: 0 };
+    this.has = { machinegun: true, launcher: false, shotgun: false, spraycannon: false, flamer: false,
+      napalmer: false, deathwad: false, doublebarrel: false, backpack: false };
+    this.mineKind = 'proximity';
+    this.burnUntil = 0;
     this.weapon = 'machinegun';
     this.nextBullet = 0;
     this.lastShot = 0;
@@ -716,14 +807,32 @@ export class Dude extends Character {
 
   get ducked() { return this.ducking && this.anim === 'crouch'; }
 
-  setWeapon(w) {
-    if (this.dead || this.weapon === w) return;
-    if (w === 'shotgun' && !this.has.shotgun) return;
-    if (w === 'grenade' && this.stock.grenades <= 0) return;
-    this.weapon = w;
-    this.rig.setWeapon(w === 'grenade' ? 'grenade' : w);
+  canUse(id) {
+    const w = DW[id];
+    if (!w) return false;
+    if (w.has && !this.has[w.has]) return false;
+    return !w.ammo || this.stock[w.ammo] >= (w.min || 1);
+  }
+
+  // Select a weapon (CDude::SetWeapon). Asking again for the shotgun
+  // switches to the double barrel; asking again for mines picks the next kind.
+  setWeapon(id) {
+    if (this.dead) return;
+    if (id === this.weapon && id === 'mine') {
+      this.mineKind = MINE_KINDS[(MINE_KINDS.indexOf(this.mineKind) + 1) % MINE_KINDS.length];
+      this.game.say(MINE_LABEL[this.mineKind], 1200);
+      this.game.hudDirty = true;
+      return;
+    }
+    if (id === this.weapon && DW[id] && DW[id].alt && this.canUse(DW[id].alt)) id = DW[id].alt;
+    else if (id === this.weapon && id === 'double') id = 'shotgun';
+    if (!this.canUse(id) || this.weapon === id) return;
+    this.weapon = id;
+    this.rig.setWeapon(DW[id].prop);
     this.game.hudDirty = true;
   }
+
+  get burning() { return !this.dead && this.game.time < this.burnUntil; }
 
   update(dt, input) {
     const g = this.game, now = g.time;
@@ -761,7 +870,8 @@ export class Dude extends Character {
       this.animTime += dt;
       if (!this.thrown && this.rig.event('grenade', this.animTime) >= 2) {
         this.thrown = true;
-        g.throwGrenade(this, null);
+        if (this.throwing === 'molotov') g.arsenal.firebomb(this, null);
+        else g.throwGrenade(this, null);
       }
       if (this.animDone()) this.state = 'Stand';
     } else if (this.state === 'Execute') {
@@ -779,13 +889,6 @@ export class Dude extends Character {
         this.state = 'Execute';
         this.setAnim('shoot', false);
       }
-    } else if (input.fire && this.weapon === 'grenade') {
-      if (this.stock.grenades > 0) {
-        this.stock.grenades--;
-        this.state = 'Throw'; this.thrown = false;
-        this.setAnim('grenade', false);
-        g.hudDirty = true;
-      } else this.setWeapon('machinegun');
     } else if (input.fire && this.ducking && this.anim === 'crouch') {
       // Pop up out of cover; shoot once standing.
       this.setAnim('shoot', true);
@@ -793,27 +896,17 @@ export class Dude extends Character {
       this.popUntil = now + 400;
     } else if (input.fire && now >= this.nextBullet) {
       if (this.ducking) this.popUntil = now + 400;
-      if (this.weapon === 'machinegun') {
-        // The machine gun never runs dry (CDude::ShootWeapon refills it).
-        this.nextBullet = now + DUDE.msBetweenBullets;
-        g.fireBullets(this);
-        this.lastShot = now;
-      } else if (this.weapon === 'shotgun') {
-        if (this.stock.shells > 0) {
-          this.stock.shells--;
-          this.nextBullet = now + 500;   // MIN_SHOT_DURATION
-          g.fireBullets(this);
-          this.lastShot = now;
-          g.hudDirty = true;
-        } else { sfx.empty(); this.nextBullet = now + 300; }
-      }
+      this.fire(now);
     }
     if (input.throwNade && this.state === 'Stand' && this.stock.grenades > 0) {
       this.stock.grenades--;
-      this.state = 'Throw'; this.thrown = false;
+      this.state = 'Throw'; this.thrown = false; this.throwing = 'grenade';
       this.setAnim('grenade', false);
       g.hudDirty = true;
     }
+    if (input.detonate) g.arsenal.detonate(this);
+    // On fire: the flames push you about (ON_FIRE_ROT_TWEAKAGE).
+    if (this.burning) this.rotTS = mod360(this.rotTS + rnd(44) - 22);
 
     // Animation.
     if (this.state === 'Stand' && this.ducking) {
@@ -829,8 +922,93 @@ export class Dude extends Character {
     this.place(dt);
   }
 
+  // CDude::ArmWeapon / ShootWeapon for the current weapon.
+  fire(now) {
+    const g = this.game, w = DW[this.weapon];
+    if (!this.canUse(this.weapon)) {
+      sfx.empty();
+      this.nextBullet = now + 300;
+      this.setWeapon('machinegun');
+      return;
+    }
+    const use = (n = 1) => { if (w.ammo) this.stock[w.ammo] -= n; g.hudDirty = true; };
+    switch (this.weapon) {
+      case 'machinegun':
+        // The machine gun never runs dry (CDude::ShootWeapon refills it).
+        this.nextBullet = now + DUDE.msBetweenBullets;
+        g.fireBullets(this);
+        this.lastShot = now;
+        break;
+      case 'shotgun': case 'double':
+        use(w.min || 1);
+        this.nextBullet = now + (this.weapon === 'double' ? 700 : 500);   // MIN_SHOT_DURATION
+        g.fireBullets(this);
+        this.lastShot = now;
+        break;
+      case 'spray':
+        use();
+        this.nextBullet = now + MS_BETWEEN_SPRAYS;
+        g.fireBullets(this);
+        this.lastShot = now;
+        break;
+      case 'grenade': case 'molotov':
+        use();
+        this.state = 'Throw'; this.thrown = false; this.throwing = this.weapon;
+        this.setAnim('grenade', false);
+        break;
+      case 'rocket': case 'seeker':
+        use();
+        g.arsenal.rocket(this, this.weapon === 'seeker');
+        this.nextBullet = now + MS_LAUNCH;
+        this.lastShot = now;
+        break;
+      case 'napalm':
+        use();
+        g.arsenal.napalm(this, null);
+        this.nextBullet = now + MS_LAUNCH;
+        this.lastShot = now;
+        break;
+      case 'flamer':
+        use();
+        g.arsenal.flame(this);
+        if (now - (this.flameSnd || 0) > 250) { sfx.flame(); this.flameSnd = now; }
+        this.nextBullet = now + MS_BETWEEN_FLAMES;
+        this.lastShot = now;
+        break;
+      case 'mine':
+        use();
+        g.arsenal.mine(this, this.mineKind);
+        this.nextBullet = now + 600;
+        break;
+    }
+  }
+
+  // CDude::OnBurnMsg: damage scaled by difficulty (default 5 of 10).
+  onBurn(dmg) {
+    if (this.dead || this.game.god) return;
+    const g = this.game;
+    // One burn per fire collision interval (CFire::ms_lCollisionTime).
+    if (g.time < (this.burnHitT || 0)) return;
+    this.burnHitT = g.time + 250;
+    if (!this.burning) {
+      this.burnUntil = g.time + BURN_DURATION;
+      g.arsenal.startFire(this.x, this.z, BURN_DURATION, false, this, this);
+      sfx.hurt();
+    }
+    this.hp -= Math.max(1, Math.round(dmg * 5 / 10));
+    g.hurtFlash = Math.min(1, g.hurtFlash + 0.15);
+    g.hudDirty = true;
+    if (this.hp <= 0) this.die('onfire');
+  }
+
   onShot(dmg, angle) {
     if (this.dead || this.game.god) return;
+    // Kevlar: divides the damage and wears out (CDude::OnShotMsg).
+    if (this.stock.kevlar > 0) {
+      dmg = Math.floor(dmg / (this.stock.kevlar * KEVLAR_PROTECTION_MULTIPLIER));
+      this.stock.kevlar = Math.max(0, this.stock.kevlar - rnd(4));
+      if (dmg <= 0) return;
+    }
     this.hp -= dmg;
     this.game.hurtFlash = Math.min(1, this.game.hurtFlash + 0.35);
     this.game.fx.blood(this.x, CHEST, this.z, Math.cos(angle * D2R), -Math.sin(angle * D2R), 6);
@@ -882,6 +1060,8 @@ export class Game {
     this.barrels = realm.barrels.map(([x, z]) => this.addBarrel(x, z));
     this.goalMet = false;
     this.traffic = new Traffic(this, plan);
+    this.arsenal = new Arsenal(this);
+    this.stats.civilians = 0;
   }
 
   get player() { return this.dude; }
@@ -895,12 +1075,29 @@ export class Game {
 
   addPickup(p) {
     const kind = ITEM[p.item] || 'bullets';
-    const prop = { health: 'health', bullets: 'ammo', grenades: 'grenadeicon', shells: 'shotshells', missiles: 'missileicon', shotgun: 'shotgun', machinegun: 'machinegun' }[kind];
-    const m = propMesh(this.data, prop, this.pal);
+    const m = propMesh(this.data, ITEM_PROP[kind] || 'ammo', this.pal) || propMesh(this.data, 'ammo', this.pal);
     m.scale.setScalar(UNIT * PERSON_SCALE);
     m.position.set(p.x, 0, p.z);
     this.scene.add(m);
     return { x: p.x, z: p.z, kind, amount: p.amount, mesh: m };
+  }
+
+  // CDude picks up a CPowerUp: weapons bring some ammo, stocks are capped
+  // (more with a backpack).
+  give(d, kind, amount) {
+    const cap = (a) => (d.has.backpack ? STOCK_MAX_PACK : STOCK_MAX)[a] ?? 1e9;
+    const add = (a, n) => { d.stock[a] = Math.min(cap(a), (d.stock[a] || 0) + n); };
+    let text;
+    if (kind === 'health') { d.hp = Math.min(d.maxHp, d.hp + amount); text = 'health'; }
+    else if (kind === 'backpack') { d.has.backpack = true; text = 'a backpack'; }
+    else if (kind in WEAPON_ITEM) {
+      d.has[kind] = true;
+      const [a, n] = WEAPON_ITEM[kind];
+      add(a, n);
+      text = { launcher: 'a missile launcher', spraycannon: 'a spray cannon', flamer: 'a flamethrower', napalmer: 'a napalm launcher',
+        doublebarrel: 'a double barrel shotgun', deathwad: 'a launcher', shotgun: 'a shotgun', machinegun: 'a machine gun' }[kind];
+    } else { add(kind, amount); text = amount + ' ' + kind; }
+    this.say('Picked up ' + text, 2000);
   }
 
   addBarrel(x, z) {
@@ -914,7 +1111,7 @@ export class Game {
   // CCharacter::FireBullets.
   fireBullets(shooter) {
     const isDude = shooter === this.dude;
-    const wt = isDude ? (shooter.weapon === 'shotgun' ? 'CShotGunID' : 'CMachineGunID') : shooter.weaponType;
+    const wt = isDude ? ({ shotgun: 'CShotGunID', double: 'CDoubleBarrelID', spray: 'CAssaultWeaponID' }[shooter.weapon] || 'CMachineGunID') : shooter.weaponType;
     const shotgun = wt === 'CShotGunID' || wt === 'CDoubleBarrelID' || wt === 'CAssaultWeaponID';
     const n = shotgun ? SHOTS_PER_SHELL * (wt === 'CDoubleBarrelID' ? 2 : 1) : 1;
     const range = shotgun ? SHELL_RANGE : BULLET_RANGE;
@@ -1010,7 +1207,7 @@ export class Game {
     if (b.dead) return;
     b.dead = true;
     this.scene.remove(b.mesh);
-    setTimeout(() => this.explode(b.x, b.z), 50);
+    setTimeout(() => { this.explode(b.x, b.z); this.arsenal.fireBurst(b.x, b.z, 6, null); }, 50);   // CBarrel::ms_sNumFires
   }
 
   throwGrenade(who, range) {
@@ -1031,7 +1228,7 @@ export class Game {
   }
 
   // CExplode: everything within the blast sphere is hit.
-  explode(x, z) {
+  explode(x, z, owner = null) {
     this.fx.explosion(x, z);
     sfx.boom(this.volumeAt(x, z), this.panAt(x));
     const all = [this.dude, ...this.people];
@@ -1055,15 +1252,13 @@ export class Game {
     this.dude.update(dt, input);
     for (const p of this.people) p.update(dt);
     this.traffic.update(dt);
+    this.arsenal.update(dt);
     // Pickups (CPowerUp): walk over them.
     const d = this.dude;
     this.pickups = this.pickups.filter(k => {
       k.mesh.rotation.y += dt / 1000 * 1.5;
       if (d.dead || Math.hypot(k.x - d.x, k.z - d.z) > 16) return true;
-      if (k.kind === 'health') d.hp = Math.min(d.maxHp, d.hp + k.amount);
-      else if (k.kind === 'shotgun') { d.has.shotgun = true; d.stock.shells += 10; }
-      else d.stock[k.kind] = (d.stock[k.kind] || 0) + k.amount;
-      this.say('Picked up ' + (k.kind === 'health' ? 'health' : k.amount + ' ' + k.kind), 2000);
+      this.give(d, k.kind, k.amount);
       sfx.pickup();
       this.scene.remove(k.mesh);
       this.hudDirty = true;
@@ -1116,6 +1311,7 @@ export class Game {
 
   dispose() {
     this.traffic.dispose();
+    this.arsenal.dispose();
     this.dude.remove();
     this.people.forEach(p => p.remove());
     this.pickups.forEach(k => this.scene.remove(k.mesh));

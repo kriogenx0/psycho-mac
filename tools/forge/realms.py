@@ -36,8 +36,9 @@ PERSON = {"grenader": 0, "rocketman": 1, "gunner": 2, "cop": 3, "miner": 4, "swa
           "military": 9, "construction": 10, "man": 11, "woman": 12}
 
 # Stockpile item indices (CStockPile).
-ITEM = {"bullets": 0, "grenades": 1, "rockets": 3, "shells": 5, "health": 8,
-        "machinegun": 10, "shotgun": 12}
+ITEM = {"bullets": 0, "grenades": 1, "cocktails": 2, "rockets": 3, "napalms": 4, "shells": 5, "fuel": 6,
+        "mines": 7, "health": 8, "heatseekers": 9, "machinegun": 10, "launcher": 11, "shotgun": 12,
+        "spraycannon": 13, "flamer": 14, "napalmer": 15, "doublebarrel": 17, "kevlar": 18, "backpack": 19}
 
 # Enemy roster cycled over a map's enemy positions: (person, weapon, logic).
 ROSTER = [
@@ -49,6 +50,12 @@ ROSTER = [
     ("woman", "None", "civilian"),
     ("construction", "CUziID", "hostile"),
     ("military", "CAutoRifleID", "hostile"),
+    ("rocketman", "CRocketID", "hostile"),
+    ("grenader", "CFirebombID", "hostile"),
+    ("man", "None", "civilian"),
+    ("miner", "CFirestreamID", "hostile"),
+    ("rocketman", "CNapalmID", "hostile"),
+    ("woman", "None", "civilian"),
 ]
 
 LOGIC = {

@@ -80,6 +80,8 @@ export const sfx = {
     noise(1.2, { freq: 900, sweep: 60, gain: 1.3 * vol, attack: 0.005, pan });
     tone(70, 25, 0.9, { type: 'sine', gain: 0.9 * vol, pan });
   },
+  rocket(vol = 1) { noise(0.6, { freq: 400, type: 'bandpass', q: 0.7, sweep: 1600, gain: 0.35 * vol, attack: 0.02 }); },
+  flame(vol = 1) { noise(0.3, { freq: 700, type: 'lowpass', q: 0.5, gain: 0.22 * vol, attack: 0.03 }); },
   throw(vol = 1) { noise(0.15, { freq: 900, type: 'bandpass', q: 2, sweep: 2400, gain: 0.25 * vol }); },
   clink(vol = 1, pan = 0) { tone(1800 + Math.random() * 600, 1400, 0.08, { type: 'triangle', gain: 0.2 * vol, pan }); },
   hit(vol = 1, pan = 0) { noise(0.08, { freq: 500, type: 'lowpass', gain: 0.5 * vol, pan }); },

@@ -5,11 +5,13 @@ import { CHEST } from './consts.js';
 import { setupRenderer, setupSky, setupSun, aimSun, Post, LampLights } from './look.js';
 import { World, loadImage } from './world.js';
 import { FX } from './fx.js';
-import { Game } from './game.js';
+import { Game, DUDE_WEAPONS } from './game.js';
+import { MINE_LABEL } from './weapons.js';
 import { setPalette } from './rig.js';
 
-const WEAPON_ORDER = ['machinegun', 'shotgun', 'grenade'];
-const WEAPON_LABEL = { machinegun: 'Machine gun', shotgun: 'Shotgun', grenade: 'Grenades' };
+// Keys 1-9 and 0 pick the classic weapon slots (CDude::WeaponType).
+const SLOTS = DUDE_WEAPONS.filter(w => !w.hidden);
+const WEAPON_ORDER = SLOTS.map(w => w.id);
 const SUN = new THREE.Vector3(-0.62, 0.72, 0.30).normalize();   // tools/forge/scene.py SUN
 const VIEW_H = 400;   // world units of screen height, as the classic 480-line view
 import { unlockAudio, setMuted, isMuted } from './audio.js';
@@ -179,8 +181,9 @@ function bindInput() {
     }
     if (e.code === 'Enter') state.finish = true;
     if (keyMap[e.code]) { state.keys.add(e.code); e.preventDefault(); }
-    const n = { Digit1: 0, Digit2: 1, Digit3: 2 }[e.code];
-    if (n !== undefined) state.game.player.setWeapon(WEAPON_ORDER[n]);
+    const m = /^Digit(\d)$/.exec(e.code);
+    if (m) { const n = (Number(m[1]) + 9) % 10; if (WEAPON_ORDER[n]) state.game.player.setWeapon(WEAPON_ORDER[n]); }
+    if (e.code === 'KeyB') state.detonate = true;
     if (e.code === 'KeyQ' || e.code === 'Tab') { cycleWeapon(1); e.preventDefault(); }
     if (e.code === 'KeyG' || e.code === 'Space') { state.nade = true; e.preventDefault(); }
     if (e.code === 'KeyC' && !e.repeat) { state.duck = true; e.preventDefault(); }
@@ -229,10 +232,10 @@ function toTitle() {
 function cycleWeapon(dir) {
   const p = state.game.player;
   let i = WEAPON_ORDER.indexOf(p.weapon);
+  if (i < 0) i = 1;   // double barrel: next after the shotgun slot
   for (let k = 0; k < WEAPON_ORDER.length; k++) {
     i = (i + dir + WEAPON_ORDER.length) % WEAPON_ORDER.length;
-    const w = WEAPON_ORDER[i];
-    if (w === 'machinegun' || (w === 'shotgun' && p.has.shotgun) || (w === 'grenade' && p.stock.grenades > 0)) break;
+    if (p.canUse(WEAPON_ORDER[i])) break;
   }
   p.setWeapon(WEAPON_ORDER[i]);
 }
@@ -309,9 +312,9 @@ function readInput() {
     ray.setFromCamera(v2, state.camera);
     if (ray.ray.intersectPlane(aimPlane, v3)) aim = { x: v3.x, z: v3.z };
   }
-  const nade = state.nade, finish = state.finish, duck = state.duck;
-  state.nade = false; state.finish = false; state.duck = false;
-  return { move: { x, z }, aim, fire, throwNade: nade, finish, duck, execute: k.has('KeyX') || k.has('KeyE'),
+  const nade = state.nade, finish = state.finish, duck = state.duck, detonate = state.detonate;
+  state.nade = false; state.finish = false; state.duck = false; state.detonate = false;
+  return { move: { x, z }, aim, fire, throwNade: nade, finish, duck, detonate, execute: k.has('KeyX') || k.has('KeyE'),
     run: k.has('ShiftLeft') || k.has('ShiftRight') };
 }
 
@@ -388,10 +391,16 @@ function updateHud(force) {
   const killed = g.killed(), need = Math.ceil(g.hostiles * g.goal.value / 100);
   $('#hostiles').textContent = g.hostiles - killed;
   $('#kills').textContent = killed + '/' + need;
-  const ammo = { machinegun: '∞', shotgun: p.stock.shells, grenade: p.stock.grenades };
-  const have = { machinegun: true, shotgun: p.has.shotgun, grenade: p.stock.grenades > 0 };
-  $('#weapons').innerHTML = WEAPON_ORDER.map((w, i) =>
-    `<div class="w${p.weapon === w ? ' on' : ''}${have[w] ? '' : ' empty'}"><b>${i + 1}</b> ${WEAPON_LABEL[w]}<span>${ammo[w]}</span></div>`).join('');
+  // The weapons you have (or have ammo for), as the classic status bar.
+  $('#weapons').innerHTML = SLOTS.map((w, i) => {
+    let label = w.label, id = w.id;
+    if (id === 'shotgun' && p.weapon === 'double') { id = 'double'; label = 'Double barrel'; }
+    if (id === 'mine') label = MINE_LABEL[p.mineKind];
+    const owned = !w.has || p.has[w.has];
+    if (!owned && !(w.ammo && p.stock[w.ammo] > 0)) return '';
+    const ammo = w.ammo ? p.stock[w.ammo] : '∞';
+    return `<div class="w${p.weapon === id ? ' on' : ''}${p.canUse(id) ? '' : ' empty'}"><b>${(i + 1) % 10}</b> ${label}<span>${ammo}</span></div>`;
+  }).join('') + (p.stock.kevlar > 0 ? `<div class="w"><b>&nbsp;</b> Kevlar<span>${p.stock.kevlar}</span></div>` : '');
   $('#msgs').innerHTML = g.messages.slice(-3).map(m => `<div>${m.text}</div>`).join('');
 }
 
@@ -405,7 +414,7 @@ function showOver(kind) {
   const secs = Math.round(g.time / 1000);
   const acc = g.stats.shots ? Math.round(100 * g.stats.hits / g.stats.shots) : 0;
   $('#over-stats').innerHTML =
-    `<div><b>${g.killed()}/${g.hostiles}</b> hostiles</div><div><b>${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}</b> time</div><div><b>${acc}%</b> accuracy</div>`;
+    `<div><b>${g.killed()}/${g.hostiles}</b> hostiles</div><div><b>${g.people.filter(q => !q.hostile && q.counted).length}</b> civilians</div><div><b>${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}</b> time</div><div><b>${acc}%</b> accuracy</div>`;
   $('#again').textContent = kind === 'won' ? 'Play again' : 'Try again';
   const hasNext = kind === 'won' && state.mapIdx + 1 < state.data.maps.length;
   $('#next').hidden = !hasNext;

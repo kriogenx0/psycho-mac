@@ -61,7 +61,7 @@ export const WEAPON_PROP = {
   CMachineGunID: 'machinegun', CPistolID: 'pistol', CShotGunID: 'shotgun', CUziID: 'uzi',
   CAutoRifleID: 'autorifle', CSmallPistolID: 'pistol', CAssaultWeaponID: 'spraygun',
   CGrenadeID: null, CRocketID: 'launcher', CHeatseekerID: 'launcher', CNapalmID: 'napalmer',
-  CFirestreamID: 'flmthrower', CDoubleBarrelID: 'shotgun',
+  CFirestreamID: 'flmthrower', CDoubleBarrelID: 'shotgun', CFirebombID: 'cocktail',
 };
 
 const SKIN_MATS = new Set(['skin', 'mouth', 'eyes']);
