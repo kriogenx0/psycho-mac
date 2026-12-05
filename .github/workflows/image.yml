@@ -1,8 +1,13 @@
-# Builds the Docker image on GitHub's machines and publishes it to GitHub's container registry
-# as ghcr.io/<owner>/<repo>:latest and :sha-<commit>, so the server can pull a ready image
-# instead of building it. Pull requests only build the image, to catch a broken Dockerfile.
-# Publishing uses the workflow's own GITHUB_TOKEN; no secrets to set.
-name: Image
+# Tests the game, builds its Docker image, smoke-tests the image, publishes it to GitHub's
+# container registry as ghcr.io/<owner>/<repo>:latest and :sha-<commit>, then tells Coolify to
+# pull it and restart the app. The server never builds anything. Pull requests run the tests and
+# the smoke test only.
+#
+# Deploying needs, in Settings > Secrets and variables > Actions: the secret COOLIFY_TOKEN (a
+# Coolify API token with deploy rights) and the variables COOLIFY_URL and COOLIFY_APP_UUID (the
+# Coolify app that runs this image). Until they are set the image is still published, and the
+# deploy job only warns.
+name: Test, build and deploy
 
 on:
   push:
@@ -10,22 +15,50 @@ on:
   pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: image-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
-  packages: write
 
 jobs:
   image:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: image-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
       - uses: docker/setup-buildx-action@v3
+
+      # GHCR names must be lowercase.
+      - name: Image name
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: smoke:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Starts the image the way Coolify will and checks that it answers.
+      - name: Smoke-test the image
+        run: |
+          docker run -d --name smoke -p 8000:80 smoke:latest
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null "http://127.0.0.1:8000/"; then echo "Answers on /"; exit 0; fi
+            sleep 2
+          done
+          docker logs smoke
+          echo "::error::The image did not answer on /"
+          exit 1
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
@@ -35,17 +68,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # GHCR names must be lowercase.
-      - name: Image name
-        id: name
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push
+      # Same build as above, so it comes from the cache.
+      - name: Publish the image
+        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: |
             ${{ steps.name.outputs.image }}:latest
             ${{ steps.name.outputs.image }}:sha-${{ github.sha }}
@@ -53,12 +83,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
-  # Tells Coolify to pull the new image and restart the app. Needs, in the repository's
-  # Settings > Secrets and variables > Actions: the secret COOLIFY_TOKEN (a Coolify API token
-  # with deploy rights) and the variables COOLIFY_URL and COOLIFY_APP_UUID. Until they are set,
-  # the image is still published and this job only warns.
   deploy:
     needs: image
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -68,13 +93,15 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     env:
-      COOLIFY_URL: ${{ vars.COOLIFY_URL }}
-      COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
-      COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+      COOLIFY_URL: ${{ vars.COOLIFY_URL || secrets.COOLIFY_URL }}
+      COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID || secrets.COOLIFY_APP_UUID }}
+      COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN || secrets.COOLIFY_API_TOKEN }}
+      COOLIFY_HOST: ${{ secrets.COOLIFY_HOST }}
     steps:
       - name: Deploy on Coolify
         run: |
           set -euo pipefail
+          COOLIFY_URL="${COOLIFY_URL:-${COOLIFY_HOST:+https://$COOLIFY_HOST}}"
           if [ -z "$COOLIFY_URL" ] || [ -z "$COOLIFY_APP_UUID" ] || [ -z "$COOLIFY_TOKEN" ]; then
             echo "::warning::Image published, not deployed: set COOLIFY_TOKEN, COOLIFY_URL and COOLIFY_APP_UUID."
             exit 0
